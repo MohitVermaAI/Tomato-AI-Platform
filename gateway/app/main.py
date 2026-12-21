@@ -1,12 +1,20 @@
-import secrets
+from contextlib import asynccontextmanager
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from pydantic import BaseModel
 from . import config
+from .db import create_team, find_team, init_db
 from .providers import load_providers
 from .router import AllProvidersFailed, chaos_failed, route
 
-app = FastAPI(title="Tomato AI Gateway")
+@asynccontextmanager
+async def lifespan(app):
+    await init_db()  # server start hote hi tables banao
+    yield
+
+
+app = FastAPI(title="Tomato AI Gateway", lifespan=lifespan)
 providers = load_providers()
 
 
@@ -27,10 +35,25 @@ async def eval_providers():
     return {"providers": [p.name for p in providers]}
 
 
+class TeamIn(BaseModel):
+    rpm: int | None = None
+    budget_inr: float | None = None
+    blocked_topics: list[str] = []
+
+
+@app.post("/api/eval/team")
+async def eval_team(data: TeamIn | None = None):
+    if not config.ENABLE_TEST_HOOKS:
+        return error(404, "Not found", "not_found")
+    data = data or TeamIn()
+    return {"api_key": await create_team(data.rpm, data.budget_inr, data.blocked_topics)}
+
+
 @app.post("/v1/chat/completions")
 async def chat(request: Request):
     token = request.headers.get("authorization", "").removeprefix("Bearer ")
-    if not secrets.compare_digest(token.encode(), config.GATEWAY_API_KEY.encode()):
+    team = await find_team(token)
+    if team is None:
         return error(401, "Invalid API key", "authentication_error")
     try:
         body = await request.json()

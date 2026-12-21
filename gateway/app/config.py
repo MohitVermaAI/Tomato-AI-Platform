@@ -1,7 +1,8 @@
 """Saari settings environment variables se aati hain. Code me koi secret nahi."""
 import os
 
-GATEWAY_API_KEY = os.getenv("GATEWAY_API_KEY", "dev-key")  # Step 2 me per-team keys
+# Local me SQLite (kuch install nahi), deploy par Postgres
+DATABASE_URL = os.getenv("DATABASE_URL", "sqlite+aiosqlite:///./tomato.db")
 ENABLE_TEST_HOOKS = os.getenv("ENABLE_TEST_HOOKS", "false").lower() == "true"
 PROVIDER_ORDER = os.getenv("PROVIDER_ORDER", "groq,gemini").split(",")
 
