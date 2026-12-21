@@ -5,23 +5,28 @@ import urllib.request
 BASE = "http://localhost:8000"
 
 
-def call(path, body, headers={}):
-    headers = {"Content-Type": "application/json", **headers}
-    req = urllib.request.Request(BASE + path, json.dumps(body).encode(), headers)
+def post(path, body, headers={}):
+    headers = {"Content-Type": "application/json", "User-Agent": "tomato-smoke-test", **headers}
+    request = urllib.request.Request(BASE + path, json.dumps(body).encode(), headers)
     try:
-        with urllib.request.urlopen(req) as res:
-            return res.headers, json.load(res)
+        with urllib.request.urlopen(request) as response:
+            return response.status, response.headers, json.load(response)
     except urllib.error.HTTPError as e:
-        raise SystemExit(f"Error {e.code}: {e.read().decode()}")
+        return e.code, e.headers, json.load(e)
 
 
-_, team = call("/api/eval/team", {"rpm": 20})
-auth = {"Authorization": f"Bearer {team['api_key']}"}
-print("New team is ready.")
-
-for title, chaos in [("Normal", {}), ("Groq fail", {"X-Tomato-Chaos": "fail-provider=groq"})]:
+def ask(key, extra=None):
     body = {"model": "auto", "messages": [{"role": "user", "content": "Say hello"}]}
-    headers, data = call("/v1/chat/completions", body, {**auth, **chaos})
-    print(f"--- {title} ---")
-    print("Provider:", headers["X-Tomato-Provider"])
-    print(data["choices"][0]["message"]["content"])
+    status, headers, data = post("/v1/chat/completions", body,
+                                 {"Authorization": f"Bearer {key}", **(extra or {})})
+    detail = data["choices"][0]["message"]["content"] if status == 200 else data["error"]["message"]
+    print(status, headers.get("X-Tomato-Provider"), detail)
+
+
+key = post("/api/eval/team", {"rpm": 2})[2]["api_key"]
+print("Normal request:")
+ask(key)
+print("Groq failing:")
+ask(key, {"X-Tomato-Chaos": "fail-provider=groq"})
+print("Third request (should be rate limited):")
+ask(key)

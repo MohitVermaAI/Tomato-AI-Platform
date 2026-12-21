@@ -1,0 +1,74 @@
+"""Teams, API keys and usage totals."""
+import hashlib
+import secrets
+from sqlalchemy import JSON, ForeignKey, select, update
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from ..core import config
+
+engine = create_async_engine(config.DATABASE_URL)
+Session = async_sessionmaker(engine, expire_on_commit=False)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Team(Base):
+    __tablename__ = "teams"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    policy: Mapped[str]
+    rpm: Mapped[int | None]
+    budget_inr: Mapped[float | None]
+    token_budget: Mapped[int | None]
+    blocked_topics: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class ApiKey(Base):
+    __tablename__ = "api_keys"
+    key_hash: Mapped[str] = mapped_column(primary_key=True)  # raw keys are never stored
+    team_id: Mapped[int] = mapped_column(ForeignKey("teams.id"))
+
+
+class Usage(Base):
+    __tablename__ = "usage"
+    team_id: Mapped[int] = mapped_column(ForeignKey("teams.id"), primary_key=True)
+    tokens: Mapped[int] = mapped_column(default=0)
+    cost_inr: Mapped[float] = mapped_column(default=0.0)
+
+
+def hash_key(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+async def init_db():
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+
+async def create_team(**fields) -> str:
+    key = "tk-" + secrets.token_urlsafe(32)
+    async with Session() as session, session.begin():
+        team = Team(**fields)
+        session.add(team)
+        await session.flush()
+        session.add_all([ApiKey(key_hash=hash_key(key), team_id=team.id), Usage(team_id=team.id)])
+    return key
+
+
+async def find_team(key: str) -> Team | None:
+    query = select(Team).join(ApiKey).where(ApiKey.key_hash == hash_key(key))
+    async with Session() as session:
+        return await session.scalar(query)
+
+
+async def get_usage(team_id: int) -> Usage:
+    async with Session() as session:
+        return await session.get(Usage, team_id)
+
+
+async def add_usage(team_id: int, tokens: int, cost_inr: float):
+    query = update(Usage).where(Usage.team_id == team_id).values(
+        tokens=Usage.tokens + tokens, cost_inr=Usage.cost_inr + cost_inr)
+    async with Session() as session, session.begin():
+        await session.execute(query)
