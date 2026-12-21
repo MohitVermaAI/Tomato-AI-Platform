@@ -4,7 +4,7 @@
     cp .env.example .env      # keys bharo
     docker compose up --build
 
-## Test (API keys ki zarurat nahi)
+## Test (No API keys required)
     cd gateway
     pip install -r requirements.txt
     python -m pytest
