@@ -6,7 +6,10 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from ..core import config
 
-engine = create_async_engine(config.DATABASE_URL)
+engine_options = {"pool_pre_ping": True}  # reconnect if the database dropped an idle connection
+if config.DATABASE_URL.startswith("postgresql"):
+    engine_options["connect_args"] = {"statement_cache_size": 0}  # safe behind connection poolers
+engine = create_async_engine(config.DATABASE_URL, **engine_options)
 Session = async_sessionmaker(engine, expire_on_commit=False)
 
 

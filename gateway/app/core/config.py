@@ -1,7 +1,27 @@
 """Settings are read from environment variables. No secrets in code."""
 import os
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite+aiosqlite:///./tomato.db")
+
+
+def normalize_database_url(url: str) -> str:
+    """Accepts the URL as hosting providers give it and adapts it for SQLAlchemy and asyncpg."""
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            url = "postgresql+asyncpg://" + url[len(prefix):]
+    if not url.startswith("postgresql+asyncpg://"):
+        return url  # leave SQLite and anything else untouched
+    parts = urlsplit(url)
+    query = []
+    for key, value in parse_qsl(parts.query):
+        if key == "sslmode":  # libpq name, asyncpg calls it "ssl"
+            key = "ssl"
+        if key != "channel_binding":  # not supported by asyncpg
+            query.append((key, value))
+    return urlunsplit(parts._replace(query=urlencode(query)))
+
+
+DATABASE_URL = normalize_database_url(os.getenv("DATABASE_URL", "sqlite+aiosqlite:///./tomato.db"))
 ENABLE_TEST_HOOKS = os.getenv("ENABLE_TEST_HOOKS", "false").lower() == "true"
 PROVIDER_ORDER = os.getenv("PROVIDER_ORDER", "groq,gemini").split(",")
 DEFAULT_POLICY = os.getenv("DEFAULT_POLICY", "cheapest")
