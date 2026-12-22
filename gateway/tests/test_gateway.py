@@ -1,6 +1,6 @@
 import os
 import tempfile
-os.environ.update(PROVIDER_ORDER="mock-a,mock-b", ENABLE_TEST_HOOKS="true", ADMIN_TOKEN="admin-secret",
+os.environ.update(PROVIDER_ORDER="mock-a,mock-b", ENABLE_TEST_HOOKS="true", ADMIN_TOKEN="admin-secret", EVAL_CALL_INTERVAL="0",
                   DATABASE_URL=f"sqlite+aiosqlite:///{tempfile.mkdtemp()}/test.db")
 
 import itertools

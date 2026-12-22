@@ -5,6 +5,7 @@ import time
 from collections import Counter
 
 import httpx
+from ..core import config
 from ..db import registry
 from ..db.metrics import percentile
 from ..prompts.render import render
@@ -44,11 +45,14 @@ async def ask(provider, prompt: str):
             return answer, (time.monotonic() - started) * 1000, cost, 200
         if status != 429 and status < 500:
             break
-        try:  # rate limited or provider trouble: wait as long as the provider asks, then try again
-            wait = float(response.headers.get("retry-after", 2 ** (number + 1)))
+        if number == 3:
+            break  # last attempt, nothing left to wait for
+        fallback = (15, 30, 60)[number]  # per-minute limits need a long pause to clear
+        try:
+            wait = float(response.headers.get("retry-after", fallback))
         except ValueError:
-            wait = 2 ** (number + 1)
-        await asyncio.sleep(min(wait, 30))
+            wait = fallback
+        await asyncio.sleep(min(max(wait, 1), 60))
     return None, None, None, status
 
 
@@ -56,11 +60,16 @@ async def run_eval(run_id: int, prompt_name: str, versions: list, providers: lis
     try:
         templates = {v: (await registry.get_version(prompt_name, v))[1] for v in versions}
         locks = {p.name: asyncio.Semaphore(1) for p in providers}  # one call at a time per provider
+        last_call: dict = {}
         jobs = [(v, p, case) for v in versions for p in providers for case in dataset.cases]
 
         async def one(job):
             version, provider, case = job
             async with locks[provider.name]:
+                gap = config.EVAL_CALL_INTERVAL - (time.monotonic() - last_call.get(provider.name, -1e9))
+                if gap > 0:
+                    await asyncio.sleep(gap)  # keep under the provider's requests-per-minute limit
+                last_call[provider.name] = time.monotonic()
                 return job, await ask(provider, render(templates[version], case["vars"]))
 
         done = await asyncio.gather(*(one(j) for j in jobs))

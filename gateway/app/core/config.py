@@ -51,3 +51,6 @@ CACHE_EMBED_TIMEOUT = float(os.getenv("CACHE_EMBED_TIMEOUT", "1.5"))
 CACHE_TTL_SECONDS = int(os.getenv("CACHE_TTL_SECONDS", "3600"))
 
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")  # protects /api/admin/*; empty means disabled
+
+# Minimum seconds between two eval calls to the same provider (free tiers allow few requests per minute)
+EVAL_CALL_INTERVAL = float(os.getenv("EVAL_CALL_INTERVAL", "4"))
