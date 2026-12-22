@@ -23,10 +23,15 @@ def ask(key, extra=None):
     print(status, headers.get("X-Tomato-Provider"), detail)
 
 
-key = post("/api/eval/team", {"rpm": 2})[2]["api_key"]
-print("Normal request:")
-ask(key)
-print("Groq failing:")
-ask(key, {"X-Tomato-Chaos": "fail-provider=groq"})
-print("Third request (should be rate limited):")
-ask(key)
+def main():
+    key = post("/api/eval/team", {"rpm": 2})[2]["api_key"]
+    print("Normal request:")
+    ask(key)
+    print("Groq failing:")
+    ask(key, {"X-Tomato-Chaos": "fail-provider=groq"})
+    print("Third request (should be rate limited):")
+    ask(key)
+
+
+if __name__ == "__main__":
+    main()

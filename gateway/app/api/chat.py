@@ -2,9 +2,12 @@ import asyncio
 import json
 import httpx
 from fastapi import APIRouter, Request
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from ..cache import semantic
 from ..core.errors import error
 from ..db import store
+from ..guardrails import pii, schema
+from ..guardrails.topics import blocked_topic
 from ..limits import budget, rate
 from ..routing.policy import order
 from ..routing.router import AllProvidersFailed, chaos_failed, route
@@ -16,13 +19,28 @@ def bearer(request: Request) -> str:
     return request.headers.get("authorization", "").removeprefix("Bearer ")
 
 
+def as_response(content: str, stream: bool, provider: str, model: str = "cache"):
+    """Builds a finished answer, as JSON or as a one-chunk stream."""
+    headers = {"X-Tomato-Provider": provider}
+    choice = {"index": 0, "finish_reason": "stop"}
+    if not stream:
+        choice["message"] = {"role": "assistant", "content": content}
+        return JSONResponse({"object": "chat.completion", "model": model, "choices": [choice]},
+                            headers=headers)
+    choice["delta"] = {"role": "assistant", "content": content}
+    chunk = {"object": "chat.completion.chunk", "model": model, "choices": [choice]}
+    sse = f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n"
+    return Response(sse, headers=headers, media_type="text/event-stream")
+
+
 @router.get("/v1/usage")
 async def usage(request: Request):
     team = await store.find_team(bearer(request))
     if team is None:
         return error(401, "Invalid API key", "authentication_error")
     used = await store.get_usage(team.id)
-    return {"tokens": used.tokens, "cost_inr": used.cost_inr, "budget_inr": team.budget_inr}
+    return {"tokens": used.tokens, "cost_inr": used.cost_inr, "budget_inr": team.budget_inr,
+            "cache_hit_rate": semantic.hit_rate(team.id)}
 
 
 @router.post("/v1/chat/completions")
@@ -42,6 +60,16 @@ async def chat(request: Request):
         return error(429, f"Rate limit of {team.rpm} requests per minute exceeded",
                      "rate_limit_error", "rate_limit_exceeded", {"Retry-After": str(wait)})
 
+    topic = blocked_topic(body["messages"], team.blocked_topics)
+    if topic:
+        return error(400, f"Request blocked by team policy: {topic}",
+                     "invalid_request_error", "content_policy_violation")
+    # Everything after this line only sees redacted text
+    original = body["messages"]
+    body = {**body, "messages": pii.redact(original)}
+    has_pii = body["messages"] != original
+    wanted = schema.requested_schema(body)
+
     providers = order(request.app.state.providers, team.policy, body.get("model"))
     # Rough estimate for the reservation; real counts replace it afterwards
     prompt_estimate = len(json.dumps(body["messages"])) // 4
@@ -51,15 +79,37 @@ async def chat(request: Request):
     if not await budget.reserve(team, held_tokens, held_cost):
         return error(429, "Team budget exceeded", "insufficient_quota", "budget_exceeded")
 
-    async def settle(provider=None, used=None):
-        tokens = cost = 0
+    async def settle(provider=None, used=None, cost=0.0):
+        tokens = 0
         if used:
             tokens = used.get("total_tokens", 0)
+        if used and provider:
             cost = provider.cost_inr(used.get("prompt_tokens", 0), used.get("completion_tokens", 0))
         await budget.settle(team.id, held_tokens, held_cost, tokens, cost)
 
+    chaos = request.headers.get("x-tomato-chaos")
+    failed = chaos_failed(chaos)
+    # Requests with PII are never cached: two customers can look identical once redacted
+    query = None if has_pii or chaos else semantic.query_for(team.id, body)
+    vector = None
+    if query:
+        answer, vector = await semantic.lookup(team.id, *query)
+        if answer is not None:
+            await settle()
+            return as_response(answer, bool(body.get("stream")), "cache")
+
+    def remember(content, finish_reason):
+        if query and content and finish_reason == "stop":
+            semantic.save(*query, vector, content)
+
+    if wanted is not None:
+        try:
+            return await structured(providers, body, failed, wanted, settle)
+        except BaseException:
+            await settle()
+            raise
+
     try:
-        failed = chaos_failed(request.headers.get("x-tomato-chaos"))
         provider, upstream, first, rest = await route(providers, body, failed)
     except AllProvidersFailed:
         await settle()
@@ -71,7 +121,12 @@ async def chat(request: Request):
     headers = {"X-Tomato-Provider": provider.name}
     if first is None:
         ok = upstream.status_code == 200
-        await settle(provider, upstream.json().get("usage") if ok else None)
+        data = upstream.json() if ok else {}
+        await settle(provider, data.get("usage"))
+        choice = (data.get("choices") or [{}])[0]
+        message = choice.get("message") or {}
+        if not message.get("tool_calls"):
+            remember(message.get("content"), choice.get("finish_reason"))
         return Response(upstream.content, upstream.status_code, headers,
                         media_type="application/json")
 
@@ -79,6 +134,7 @@ async def chat(request: Request):
 
     async def stream():
         used, buffer = None, b""
+        parts, finish, has_tools = [], None, False
         try:
             chunk = first
             while chunk is not None:
@@ -90,11 +146,18 @@ async def chat(request: Request):
                     if line.startswith(b"data: {"):
                         data = json.loads(line[6:])
                         used = data.get("usage") or used
+                        for c in data.get("choices") or []:
+                            delta = c.get("delta") or {}
+                            parts.append(delta.get("content") or "")
+                            has_tools = has_tools or bool(delta.get("tool_calls"))
+                            finish = c.get("finish_reason") or finish
                         # Hide the usage-only chunk if the client did not ask for it
                         if not wants_usage and data.get("usage") and not data.get("choices"):
                             continue
                     yield line + b"\n\n"
                 chunk = await anext(rest, None)
+            if not has_tools:
+                remember("".join(parts), finish)
         except httpx.HTTPError:
             yield b'data: {"error": {"message": "stream interrupted"}}\n\n'
         finally:
@@ -105,3 +168,44 @@ async def chat(request: Request):
             await upstream.aclose()
 
     return StreamingResponse(stream(), media_type="text/event-stream", headers=headers)
+
+
+async def structured(providers, body, failed, wanted, settle):
+    """Validates JSON output and retries once with the error message."""
+    stream = bool(body.get("stream"))
+    drop = ("response_format", "stream", "stream_options")
+    request = {k: v for k, v in body.items() if k not in drop}
+    request["messages"] = [schema.instruction(wanted), *body["messages"]]
+    tokens, cost = 0, 0.0
+
+    async def finish():
+        await settle(used={"total_tokens": tokens}, cost=cost)
+
+    for _ in range(2):  # first answer plus one repair
+        try:
+            provider, upstream, _, _ = await route(providers, request, failed)
+        except AllProvidersFailed:
+            await finish()
+            return error(503, "All providers failed", "provider_error")
+        if upstream.status_code != 200:
+            await finish()
+            return Response(upstream.content, upstream.status_code, media_type="application/json")
+        data = upstream.json()
+        used = data.get("usage") or {}
+        tokens += used.get("total_tokens", 0)
+        cost += provider.cost_inr(used.get("prompt_tokens", 0), used.get("completion_tokens", 0))
+        message = data["choices"][0]["message"]
+        if message.get("tool_calls"):
+            content, problem = None, None
+        else:
+            content, problem = schema.check(message.get("content") or "", wanted)
+        if problem is None:
+            await finish()
+            if content is None:  # tool call: pass it through unchanged
+                return JSONResponse(data, headers={"X-Tomato-Provider": provider.name})
+            return as_response(content, stream, provider.name, data.get("model", provider.model))
+        request["messages"] += [
+            {"role": "assistant", "content": content},
+            {"role": "user", "content": f"Invalid JSON: {problem}. Reply with corrected JSON only."}]
+    await finish()
+    return error(502, "Model output did not match the schema", "provider_error", "schema_validation_failed")

@@ -22,3 +22,10 @@ REAL_PROVIDERS = {
         "input_price": 0.25, "output_price": 1.50, "quality": 2,
     },
 }
+
+EMBEDDING_URL = "https://generativelanguage.googleapis.com/v1beta/openai/embeddings"
+EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "gemini-embedding-001")
+CACHE_THRESHOLD = float(os.getenv("CACHE_THRESHOLD", "0.95"))
+CACHE_SEMANTIC = os.getenv("CACHE_SEMANTIC", "true").lower() == "true"
+CACHE_EMBED_TIMEOUT = float(os.getenv("CACHE_EMBED_TIMEOUT", "1.5"))
+CACHE_TTL_SECONDS = int(os.getenv("CACHE_TTL_SECONDS", "3600"))

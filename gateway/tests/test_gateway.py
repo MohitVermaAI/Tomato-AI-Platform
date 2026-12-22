@@ -3,11 +3,15 @@ import tempfile
 os.environ.update(PROVIDER_ORDER="mock-a,mock-b", ENABLE_TEST_HOOKS="true",
                   DATABASE_URL=f"sqlite+aiosqlite:///{tempfile.mkdtemp()}/test.db")
 
+import itertools
+import json
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 from app.main import app
 from app.routing.router import breakers
+
+counter = itertools.count()
 
 BODY = {"model": "auto", "messages": [{"role": "user", "content": "hi"}]}
 
@@ -25,7 +29,8 @@ def new_team(client, **limits):
 
 def chat(client, auth, chaos=None, **extra):
     headers = {**auth, **({"X-Tomato-Chaos": chaos} if chaos else {})}
-    return client.post("/v1/chat/completions", json={**BODY, **extra}, headers=headers)
+    return client.post("/v1/chat/completions", headers=headers,
+                       json={**BODY, "messages": [{"role": "user", "content": f"hi {next(counter)}"}], **extra})
 
 
 def test_bad_key(client):
@@ -67,3 +72,70 @@ def test_breaker_opens(client, monkeypatch):
         assert chat(client, auth).headers["x-tomato-provider"] == "mock-b"
     assert not breakers["mock-a"].allow()
     breakers["mock-a"].success()
+
+
+def say(text):
+    return [{"role": "user", "content": text}]
+
+
+def fake_provider(monkeypatch, replies):
+    """Makes mock-a return the given replies and records what it received."""
+    seen = []
+
+    async def send(body):
+        seen.append(body)
+        message = {"role": "assistant", "content": replies[min(len(seen), len(replies)) - 1]}
+        return httpx.Response(200, json={"choices": [{"message": message, "finish_reason": "stop"}]})
+
+    monkeypatch.setattr(app.state.providers[0], "send", send)
+    return seen
+
+
+def test_pii_is_redacted(client, monkeypatch):
+    seen = fake_provider(monkeypatch, ["ok"])
+    text = "a@b.com +91 98765 43210 9876543210 1234 5678 9012 ABCDE1234F"
+    chat(client, new_team(client), messages=say(text))
+    sent = seen[0]["messages"][0]["content"]
+    assert sent == "[EMAIL] [PHONE] [PHONE] [AADHAAR] [PAN]"
+
+
+def test_blocked_topic(client):
+    r = chat(client, new_team(client, blocked_topics=["politics"]), messages=say("Talk Politics"))
+    assert r.json()["error"]["code"] == "content_policy_violation"
+
+
+def test_schema_repair(client, monkeypatch):
+    seen = fake_provider(monkeypatch, ["not json", '{"n": 1}'])
+    wanted = {"type": "object", "required": ["n"]}
+    r = chat(client, new_team(client), response_format={"type": "json_schema", "json_schema": {"schema": wanted}})
+    assert len(seen) == 2 and json.loads(r.json()["choices"][0]["message"]["content"]) == {"n": 1}
+
+
+def test_cache_is_isolated(client):
+    first, second = new_team(client), new_team(client)
+    question = say("what is the refund window")
+    assert chat(client, first, messages=question).headers["x-tomato-provider"] != "cache"
+    assert chat(client, first, messages=question).headers["x-tomato-provider"] == "cache"
+    assert chat(client, second, messages=question).headers["x-tomato-provider"] != "cache"
+
+
+def test_semantic_lookup(monkeypatch):
+    import asyncio
+    from app.cache import semantic
+
+    async def fake_embed(text, timeout):
+        return [1.0, 0.0] if "password" in text else [0.0, 1.0]
+
+    monkeypatch.setattr(semantic, "embed", fake_embed)
+    semantic.save("scope", "reset my password", [1.0, 0.0], "answer")
+    hit, _ = asyncio.run(semantic.lookup(1, "scope", "how to reset the password"))
+    miss, _ = asyncio.run(semantic.lookup(1, "scope", "refund policy"))
+    wrong_number, _ = asyncio.run(semantic.lookup(1, "scope", "reset my password 2"))
+    assert hit == "answer" and miss is None and wrong_number is None
+
+
+def test_trailing_punctuation_is_the_same_question():
+    from app.cache import semantic
+    a = semantic.query_for(1, {"messages": [{"role": "user", "content": "Reset my password?"}]})
+    b = semantic.query_for(1, {"messages": [{"role": "user", "content": "reset my  password"}]})
+    assert a == b
