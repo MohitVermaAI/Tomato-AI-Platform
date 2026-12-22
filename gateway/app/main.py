@@ -1,8 +1,9 @@
 import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
-from .api import admin, chat, eval_hooks
+from .api import admin, chat, eval_hooks, registry as prompt_api
 from .cache import semantic
+from .db import registry
 from .db.store import init_db
 from .providers.base import load_providers
 from .tracing import pipeline
@@ -11,6 +12,7 @@ from .tracing import pipeline
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
+    await registry.fail_interrupted()
     warm = asyncio.create_task(semantic.warm_up())
     worker = pipeline.start()
     yield
@@ -23,6 +25,7 @@ app.state.providers = load_providers()
 app.include_router(chat.router)
 app.include_router(eval_hooks.router)
 app.include_router(admin.router)
+app.include_router(prompt_api.router)
 
 
 @app.get("/health")

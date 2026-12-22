@@ -160,3 +160,43 @@ def test_traces_are_stored_without_prompts(client):
 def test_admin_requires_token(client):
     assert client.get("/api/admin/summary").status_code == 401
     assert client.get("/dashboard").status_code == 200
+
+
+def admin_post(client, path, body):
+    return client.post(path, json=body, headers=ADMIN)
+
+
+def test_prompt_versions_and_promotion(client):
+    first = admin_post(client, "/api/admin/prompts", {"name": "greet", "template": "Hello {{name}}"}).json()
+    second = admin_post(client, "/api/admin/prompts", {"name": "greet", "template": "Hi {{name}}!"}).json()
+    assert (first["version"], second["version"]) == (1, 2)
+    auth = new_team(client)
+
+    def live():
+        return client.post("/v1/prompts/greet/render", json={"variables": {"name": "Asha"}}, headers=auth).json()
+
+    assert live()["text"] == "Hello Asha"  # version 1 went live by itself
+    assert admin_post(client, "/api/admin/prompts/greet/promote", {"version": 2}).status_code == 200
+    assert live() == {"name": "greet", "version": 2, "text": "Hi Asha!"}  # no deploy needed
+    assert client.post("/v1/prompts/greet/render", json={}, headers=auth).status_code == 400
+
+
+def test_eval_compares_models(client):
+    import time
+    admin_post(client, "/api/admin/prompts", {"name": "say", "template": "Say {{word}}"})
+    admin_post(client, "/api/admin/datasets", {"name": "hello", "match": "contains",
+               "cases": [{"vars": {"word": "x"}, "expected": "hello from mock-a"}]})
+    run = admin_post(client, "/api/admin/evals", {"prompt": "say", "versions": [1],
+                     "models": ["mock-a", "mock-b"], "dataset": "hello"}).json()
+    for _ in range(50):
+        result = client.get(f"/api/admin/evals/{run['run_id']}", headers=ADMIN).json()
+        if result["status"] != "running":
+            break
+        time.sleep(0.2)
+    accuracy = {r["provider"]: r["accuracy"] for r in result["results"]["rows"]}
+    assert result["status"] == "done" and accuracy == {"mock-a": 1.0, "mock-b": 0.0}
+    assert result["results"]["best"]["provider"] == "mock-a"
+
+
+def test_registry_requires_admin_token(client):
+    assert client.get("/api/admin/prompts").status_code == 401
