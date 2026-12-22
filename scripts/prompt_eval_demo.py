@@ -59,9 +59,12 @@ if result["status"] != "done":
 
 print(f"\n{'version':8} {'model':8} {'accuracy':9} {'p50 ms':8} {'p95 ms':8} {'avg INR':10} {'errors'}")
 for r in sorted(result["results"]["rows"], key=lambda r: (r["version"], r["provider"])):
-    print(f"v{r['version']:<7} {r['provider']:8} {r['accuracy']:<9} {r['p50_ms'] or '-':<8} "
-          f"{r['p95_ms'] or '-':<8} {r['avg_cost_inr'] or '-':<10} {r['errors']}")
+    print(f"v{r['version']:<7} {r['provider']:8} {str(r['accuracy']):<9} {r['p50_ms'] or '-':<8} "
+          f"{r['p95_ms'] or '-':<8} {r['avg_cost_inr'] or '-':<10} {r['errors']} {r['error_codes'] or ''}")
 
 best = result["results"]["best"]
+if not best:
+    raise SystemExit("\nSome calls failed (see the errors column), so no winner was chosen and nothing was promoted. "
+                     "Wait a minute for the rate limits to reset and run again.")
 call("POST", "/api/admin/prompts/refund_decision/promote", {"version": best["version"]})
 print(f"\nPromoted version {best['version']} (best: {best['provider']}). Live now, no deploy needed.")

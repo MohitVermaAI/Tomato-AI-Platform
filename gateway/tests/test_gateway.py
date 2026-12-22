@@ -200,3 +200,37 @@ def test_eval_compares_models(client):
 
 def test_registry_requires_admin_token(client):
     assert client.get("/api/admin/prompts").status_code == 401
+
+
+def test_eval_retries_rate_limits(monkeypatch):
+    import asyncio
+    from app.evals import runner
+
+    async def no_wait(seconds):
+        pass
+
+    monkeypatch.setattr(runner.asyncio, "sleep", no_wait)
+
+    class Flaky:
+        def __init__(self, failures, status):
+            self.failures, self.status, self.calls = failures, status, 0
+
+        def cost_inr(self, a, b):
+            return 0.0
+
+        async def send(self, body):
+            self.calls += 1
+            if self.calls <= self.failures:
+                return httpx.Response(self.status, headers={"retry-after": "1"})
+            return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    recovered = asyncio.run(runner.ask(Flaky(2, 429), "q"))
+    assert recovered[0] == "ok"
+    broken = asyncio.run(runner.ask(Flaky(99, 429), "q"))
+    assert broken[0] is None and broken[3] == 429  # the status code is kept, not hidden
+
+
+def test_identical_prompt_text_does_not_create_a_new_version(client):
+    first = admin_post(client, "/api/admin/prompts", {"name": "same", "template": "Same {{x}}"}).json()
+    again = admin_post(client, "/api/admin/prompts", {"name": "same", "template": "Same {{x}}"}).json()
+    assert first["version"] == again["version"] == 1 and again["created"] is False

@@ -50,6 +50,10 @@ async def create_version(name: str, template: str) -> dict:
         if prompt is None:
             prompt = Prompt(name=name, active_version=None)
             session.add(prompt)
+        same = await session.scalar(select(PromptVersion.version).where(
+            PromptVersion.prompt_name == name, PromptVersion.template == template))
+        if same:  # identical text already exists, so do not create a duplicate version
+            return {"name": name, "version": same, "variables": variables_of(template), "created": False}
         last = await session.scalar(select(func.max(PromptVersion.version)).where(PromptVersion.prompt_name == name))
         version = (last or 0) + 1
         session.add(PromptVersion(prompt_name=name, version=version, template=template,
@@ -57,7 +61,7 @@ async def create_version(name: str, template: str) -> dict:
         if prompt.active_version is None:
             prompt.active_version = version  # the first version goes live on its own
     return {"name": name, "version": version, "variables": variables_of(template),
-            "active": version == 1 or last is None}
+            "created": True}
 
 
 async def get_version(name: str, version: int | None = None):
