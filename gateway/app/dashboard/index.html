@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tomato AI Gateway Dashboard</title>
+<style>
+  :root { --bg:#f7f7f5; --card:#fff; --text:#1c1c1a; --muted:#6b6b66; --line:#e3e3de; --accent:#d9381e; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#151514; --card:#1f1f1d; --text:#ecece8; --muted:#9a9a93; --line:#33332f; --accent:#ff6a4d; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:24px; background:var(--bg); color:var(--text); font:14px/1.5 system-ui, sans-serif; }
+  header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; margin-bottom:20px; }
+  h1 { font-size:20px; margin:0; } h2 { font-size:15px; margin:0 0 10px; }
+  select, button { background:var(--card); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 10px; font:inherit; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin-bottom:20px; }
+  .card, section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  .card b { display:block; font-size:22px; } .card span { color:var(--muted); font-size:12px; }
+  section { margin-bottom:16px; overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; white-space:nowrap; }
+  th, td { text-align:left; padding:6px 10px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:500; }
+  .bar { height:8px; background:var(--accent); border-radius:4px; min-width:2px; }
+  #status { color:var(--muted); font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Tomato AI Gateway</h1>
+  <div>
+    <select id="hours"><option value="1">Last hour</option><option value="24" selected>Last 24 hours</option><option value="168">Last 7 days</option></select>
+    <button id="logout">Change token</button>
+    <span id="status"></span>
+  </div>
+</header>
+<div class="cards" id="cards"></div>
+<section><h2>Spend by team</h2><table id="teams"></table></section>
+<section><h2>Providers</h2><table id="providers"></table></section>
+<section><h2>Recent requests</h2><table id="traces"></table></section>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const fmt = (v, unit = "") => (v === null || v === undefined ? "-" : v + unit);
+  const pct = (v) => (v * 100).toFixed(1) + "%";
+
+  function token() {
+    let t = sessionStorage.getItem("admin_token");
+    if (!t) { t = prompt("Admin token"); if (t) sessionStorage.setItem("admin_token", t); }
+    return t || "";
+  }
+
+  async function api(path) {
+    const res = await fetch(path, { headers: { Authorization: "Bearer " + token() } });
+    if (res.status === 401) { sessionStorage.removeItem("admin_token"); throw new Error("Wrong admin token"); }
+    return res.json();
+  }
+
+  function table(el, headers, rows) {
+    el.replaceChildren();
+    const head = el.insertRow();
+    headers.forEach((h) => { const th = document.createElement("th"); th.textContent = h; head.appendChild(th); });
+    rows.forEach((cells) => {
+      const tr = el.insertRow();
+      cells.forEach((c) => { const td = tr.insertCell(); if (c instanceof Node) td.appendChild(c); else td.textContent = c; });
+    });
+  }
+
+  function bar(value, max) {
+    const div = document.createElement("div");
+    div.className = "bar"; div.style.width = (max ? (value / max) * 120 : 0) + "px";
+    return div;
+  }
+
+  async function refresh() {
+    try {
+      const [s, t] = await Promise.all([api("/api/admin/summary?hours=" + $("hours").value), api("/api/admin/traces?limit=20")]);
+      const cards = [
+        ["Requests", s.requests], ["p50 latency", fmt(s.p50_ms, " ms")], ["p95 latency", fmt(s.p95_ms, " ms")],
+        ["Gateway overhead p95", fmt(s.overhead_p95_ms, " ms")], ["Error rate (5xx)", pct(s.error_rate)],
+        ["Rejected (4xx)", pct(s.rejected_rate)], ["Cache hit rate", pct(s.cache_hit_rate)],
+        ["Fallback rate", pct(s.fallback_rate)], ["Spend", "INR " + s.spend_inr.toFixed(4)], ["Tokens", s.tokens],
+      ];
+      $("cards").replaceChildren(...cards.map(([label, value]) => {
+        const d = document.createElement("div"); d.className = "card";
+        const b = document.createElement("b"); b.textContent = value;
+        const sp = document.createElement("span"); sp.textContent = label;
+        d.append(b, sp); return d;
+      }));
+      const top = Math.max(0, ...s.by_team.map((x) => x.spend_inr));
+      table($("teams"), ["Team", "Requests", "Spend (INR)", "", "Tokens", "p95 ms", "Errors"],
+        s.by_team.map((x) => ["Team " + x.team_id, x.requests, x.spend_inr.toFixed(4), bar(x.spend_inr, top), x.tokens, fmt(x.p95_ms), pct(x.error_rate)]));
+      table($("providers"), ["Provider", "Requests", "p50 ms", "p95 ms", "Error rate"],
+        s.by_provider.map((x) => [x.provider, x.requests, fmt(x.p50_ms), fmt(x.p95_ms), pct(x.error_rate)]));
+      table($("traces"), ["Time", "Team", "Status", "Provider", "Fallback", "Cache", "Tokens", "INR", "Latency ms", "Overhead ms"],
+        t.traces.map((r) => [new Date(r.ts * 1000).toLocaleTimeString(), r.team_id, r.status + (r.error_code ? " " + r.error_code : ""),
+          fmt(r.provider), r.fallback ? "yes" : "", r.cache_hit ? "hit" : "", r.tokens, r.cost_inr.toFixed(4),
+          r.latency_ms.toFixed(0), r.overhead_ms.toFixed(1)]));
+      $("status").textContent = "Updated " + new Date().toLocaleTimeString();
+    } catch (e) { $("status").textContent = e.message; }
+  }
+
+  $("hours").addEventListener("change", refresh);
+  $("logout").addEventListener("click", () => { sessionStorage.removeItem("admin_token"); refresh(); });
+  refresh();
+  setInterval(refresh, 10000);
+</script>
+</body>
+</html>

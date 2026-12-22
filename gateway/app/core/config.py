@@ -49,3 +49,5 @@ CACHE_THRESHOLD = float(os.getenv("CACHE_THRESHOLD", "0.95"))
 CACHE_SEMANTIC = os.getenv("CACHE_SEMANTIC", "true").lower() == "true"
 CACHE_EMBED_TIMEOUT = float(os.getenv("CACHE_EMBED_TIMEOUT", "1.5"))
 CACHE_TTL_SECONDS = int(os.getenv("CACHE_TTL_SECONDS", "3600"))
+
+ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")  # protects /api/admin/*; empty means disabled

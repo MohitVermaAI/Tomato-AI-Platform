@@ -1,6 +1,6 @@
 import os
 import tempfile
-os.environ.update(PROVIDER_ORDER="mock-a,mock-b", ENABLE_TEST_HOOKS="true",
+os.environ.update(PROVIDER_ORDER="mock-a,mock-b", ENABLE_TEST_HOOKS="true", ADMIN_TOKEN="admin-secret",
                   DATABASE_URL=f"sqlite+aiosqlite:///{tempfile.mkdtemp()}/test.db")
 
 import itertools
@@ -139,3 +139,24 @@ def test_trailing_punctuation_is_the_same_question():
     a = semantic.query_for(1, {"messages": [{"role": "user", "content": "Reset my password?"}]})
     b = semantic.query_for(1, {"messages": [{"role": "user", "content": "reset my  password"}]})
     assert a == b
+
+
+ADMIN = {"Authorization": "Bearer admin-secret"}
+
+
+def test_traces_are_stored_without_prompts(client):
+    import time
+    auth = new_team(client)
+    chat(client, auth, messages=say("secret question 123"))
+    chat(client, auth, "fail-provider=mock-a", messages=say("another one"))
+    time.sleep(1.5)  # the background worker writes batches every 0.5 seconds
+    rows = client.get("/api/admin/traces?limit=10", headers=ADMIN).json()["traces"]
+    assert any(r["fallback"] and r["provider"] == "mock-b" for r in rows)
+    assert "secret question" not in str(rows)
+    summary = client.get("/api/admin/summary", headers=ADMIN).json()
+    assert summary["requests"] >= 2 and summary["by_team"] and summary["p50_ms"] is not None
+
+
+def test_admin_requires_token(client):
+    assert client.get("/api/admin/summary").status_code == 401
+    assert client.get("/dashboard").status_code == 200

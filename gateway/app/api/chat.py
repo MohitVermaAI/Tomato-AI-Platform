@@ -11,6 +11,7 @@ from ..guardrails.topics import blocked_topic
 from ..limits import budget, rate
 from ..routing.policy import order
 from ..routing.router import AllProvidersFailed, chaos_failed, route
+from ..tracing.trace import RequestTrace
 
 router = APIRouter()
 
@@ -43,17 +44,43 @@ async def usage(request: Request):
             "cache_hit_rate": semantic.hit_rate(team.id)}
 
 
+def error_code_of(response) -> str | None:
+    try:
+        err = json.loads(response.body)["error"]
+        return str(err.get("code") or err.get("type"))
+    except Exception:
+        return None
+
+
 @router.post("/v1/chat/completions")
 async def chat(request: Request):
+    trace = RequestTrace()
+    try:
+        response = await handle(request, trace)
+    except BaseException:
+        trace.status = 500
+        trace.emit()
+        raise
+    trace.status = response.status_code
+    if response.status_code >= 400:
+        trace.error_code = error_code_of(response)
+    if not trace.deferred:
+        trace.emit()
+    return response
+
+
+async def handle(request: Request, trace: RequestTrace):
     key = bearer(request)
     team = await store.find_team(key)
     if team is None:
         return error(401, "Invalid API key", "authentication_error")
+    trace.team_id, trace.policy = team.id, team.policy
     try:
         body = await request.json()
         assert isinstance(body["messages"], list)
     except Exception:
         return error(400, "A JSON body with 'messages' is required", "invalid_request_error")
+    trace.model, trace.stream = str(body.get("model")), bool(body.get("stream"))
 
     wait = rate.retry_after(store.hash_key(key), team.rpm)
     if wait is not None:
@@ -85,6 +112,7 @@ async def chat(request: Request):
             tokens = used.get("total_tokens", 0)
         if used and provider:
             cost = provider.cost_inr(used.get("prompt_tokens", 0), used.get("completion_tokens", 0))
+        trace.tokens, trace.cost_inr = tokens, cost
         await budget.settle(team.id, held_tokens, held_cost, tokens, cost)
 
     chaos = request.headers.get("x-tomato-chaos")
@@ -95,6 +123,7 @@ async def chat(request: Request):
     if query:
         answer, vector = await semantic.lookup(team.id, *query)
         if answer is not None:
+            trace.cache_hit, trace.provider = True, "cache"
             await settle()
             return as_response(answer, bool(body.get("stream")), "cache")
 
@@ -104,20 +133,24 @@ async def chat(request: Request):
 
     if wanted is not None:
         try:
-            return await structured(providers, body, failed, wanted, settle)
+            return await structured(providers, body, failed, wanted, settle, trace)
         except BaseException:
             await settle()
             raise
 
+    trace.route_start()
     try:
         provider, upstream, first, rest = await route(providers, body, failed)
     except AllProvidersFailed:
+        trace.route_end()
         await settle()
         return error(503, "All providers failed", "provider_error")
     except BaseException:
         await settle()
         raise
 
+    trace.route_end()
+    trace.provider, trace.fallback = provider.name, provider is not providers[0]
     headers = {"X-Tomato-Provider": provider.name}
     if first is None:
         ok = upstream.status_code == 200
@@ -166,11 +199,13 @@ async def chat(request: Request):
                             "completion_tokens": output_estimate}
             await asyncio.shield(settle(provider, used))
             await upstream.aclose()
+            trace.emit()
 
+    trace.deferred = True  # the stream emits the trace when it finishes
     return StreamingResponse(stream(), media_type="text/event-stream", headers=headers)
 
 
-async def structured(providers, body, failed, wanted, settle):
+async def structured(providers, body, failed, wanted, settle, trace):
     """Validates JSON output and retries once with the error message."""
     stream = bool(body.get("stream"))
     drop = ("response_format", "stream", "stream_options")
@@ -183,10 +218,14 @@ async def structured(providers, body, failed, wanted, settle):
 
     for _ in range(2):  # first answer plus one repair
         try:
+            trace.route_start()
             provider, upstream, _, _ = await route(providers, request, failed)
         except AllProvidersFailed:
+            trace.route_end()
             await finish()
             return error(503, "All providers failed", "provider_error")
+        trace.route_end()
+        trace.provider, trace.fallback = provider.name, provider is not providers[0]
         if upstream.status_code != 200:
             await finish()
             return Response(upstream.content, upstream.status_code, media_type="application/json")

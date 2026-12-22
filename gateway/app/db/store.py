@@ -1,7 +1,7 @@
 """Teams, API keys and usage totals."""
 import hashlib
 import secrets
-from sqlalchemy import JSON, ForeignKey, select, update
+from sqlalchemy import JSON, ForeignKey, Index, insert, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from ..core import config
@@ -75,3 +75,27 @@ async def add_usage(team_id: int, tokens: int, cost_inr: float):
         tokens=Usage.tokens + tokens, cost_inr=Usage.cost_inr + cost_inr)
     async with Session() as session, session.begin():
         await session.execute(query)
+
+
+class Trace(Base):
+    __tablename__ = "traces"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ts: Mapped[float] = mapped_column(index=True)  # unix time
+    team_id: Mapped[int]
+    policy: Mapped[str | None]
+    model: Mapped[str | None]
+    provider: Mapped[str | None]  # "cache" when the cache answered
+    status: Mapped[int]
+    error_code: Mapped[str | None]
+    stream: Mapped[bool]
+    cache_hit: Mapped[bool]
+    fallback: Mapped[bool]
+    tokens: Mapped[int]
+    cost_inr: Mapped[float]
+    latency_ms: Mapped[float]
+    overhead_ms: Mapped[float]
+
+
+async def insert_traces(rows: list[dict]):
+    async with Session() as session, session.begin():
+        await session.execute(insert(Trace), rows)
