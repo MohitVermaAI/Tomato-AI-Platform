@@ -49,6 +49,13 @@ def tool_loop(client, label, first_chaos=None, second_chaos=None, stream=False):
     def headers(chaos):
         return {"X-Tomato-Chaos": f"fail-provider={chaos}"} if chaos else {}
 
+    try:
+        return _tool_loop(client, label, headers, first_chaos, second_chaos)
+    except openai.APIStatusError as problem:
+        check(label, False, f"{problem.status_code}: {str(problem.message)[:160]}")
+
+
+def _tool_loop(client, label, headers, first_chaos, second_chaos):
     first = client.chat.completions.create(model="auto", messages=ASK, tools=[WEATHER], extra_headers=headers(first_chaos))
     message = first.choices[0].message
     if not message.tool_calls:
@@ -106,7 +113,8 @@ check("tool call, streaming: pieces add up to valid arguments", ok, str(pieces.g
 tool_loop(client, "full tool conversation (default routing)")
 tool_loop(client, "full tool conversation, Groq only", first_chaos="gemini", second_chaos="gemini")
 tool_loop(client, "full tool conversation, Gemini only", first_chaos="groq", second_chaos="groq")
-tool_loop(client, "tool conversation that switches provider between turns", first_chaos="gemini", second_chaos="groq")
+tool_loop(client, "tool conversation: Groq starts, Gemini continues", first_chaos="gemini", second_chaos="groq")
+tool_loop(client, "tool conversation: Gemini starts, Groq continues", first_chaos="groq", second_chaos="gemini")
 
 # Errors must be understood by the SDK
 try:

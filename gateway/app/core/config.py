@@ -39,7 +39,7 @@ REAL_PROVIDERS = {
         "url": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
         "key": os.getenv("GEMINI_API_KEY", ""),
         "model": os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
-        "input_price": 0.25, "output_price": 1.50, "quality": 2,
+        "input_price": 0.25, "output_price": 1.50, "quality": 2, "needs_signatures": True,
     },
 }
 

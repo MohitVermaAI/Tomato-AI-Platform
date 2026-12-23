@@ -3,13 +3,15 @@ import asyncio
 import json
 import httpx
 from ..core import config
+from .history import adapt
 
 client = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=5.0))
 
 
 class Provider:
-    def __init__(self, name, url, key, model, input_price, output_price, quality):
+    def __init__(self, name, url, key, model, input_price, output_price, quality, needs_signatures=False):
         self.name, self.url, self.key, self.model = name, url, key, model
+        self.needs_signatures = needs_signatures
         self.input_price, self.output_price, self.quality = input_price, output_price, quality
 
     def cost_inr(self, prompt_tokens: int, completion_tokens: int) -> float:
@@ -17,7 +19,7 @@ class Provider:
         return usd / 1_000_000 * config.USD_TO_INR
 
     async def send(self, body: dict) -> httpx.Response:
-        payload = {**body, "model": self.model}
+        payload = {**body, "model": self.model, "messages": adapt(body["messages"], self.needs_signatures)}
         if body.get("stream"):  # ask the provider to report token counts
             payload["stream_options"] = {"include_usage": True}
         request = client.build_request("POST", self.url, json=payload,

@@ -205,9 +205,12 @@ async def handle(request: Request, trace: RequestTrace):
                             parts.append(delta.get("content") or "")
                             has_tools = has_tools or bool(delta.get("tool_calls"))
                             finish = c.get("finish_reason") or finish
-                        # Hide the usage-only chunk if the client did not ask for it
-                        if not wants_usage and data.get("usage") and not data.get("choices"):
-                            continue
+                        if not wants_usage:  # the gateway asked for usage itself, so the client must not see it
+                            if not data.get("choices"):
+                                continue  # usage-only or empty chunk
+                            if data.get("usage") is not None:
+                                data.pop("usage")
+                                line = b"data: " + json.dumps(data).encode()
                     yield line + b"\n\n"
                 chunk = await anext(rest, None)
             if not has_tools:

@@ -322,3 +322,40 @@ def test_models_endpoint(client):
     ids = [m["id"] for m in client.get("/v1/models", headers=new_team(client)).json()["data"]]
     assert "auto" in ids and "cheapest" in ids
     assert client.get("/v1/models").status_code == 401
+
+
+def test_stream_hides_usage_when_not_requested(client, monkeypatch):
+    usage = {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8}
+    chunks = [{"choices": [{"index": 0, "delta": {"content": "Hi"}}]},
+              {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "usage": usage},  # Gemini style
+              {"choices": []},  # an empty chunk
+              {"choices": [], "usage": usage}]  # Groq style
+
+    async def send(body):
+        text = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+        return httpx.Response(200, content=text.encode())
+
+    monkeypatch.setattr(app.state.providers[0], "send", send)
+    auth = new_team(client)
+    plain = chat(client, auth, stream=True).text
+    assert '"usage": {' not in plain and '"choices": []' not in plain and "Hi" in plain
+    wanted = chat(client, auth, stream=True, stream_options={"include_usage": True}).text
+    assert '"usage": {' in wanted
+    assert client.get("/v1/usage", headers=auth).json()["tokens"] == 16  # both requests were counted once
+
+
+def test_history_is_adapted_per_provider():
+    from app.providers.history import adapt
+    call = {"id": "c1", "type": "function", "function": {"name": "get_weather", "arguments": '{"city": "Paris"}'}}
+    foreign = [{"role": "user", "content": "weather?"}, {"role": "assistant", "content": None, "tool_calls": [call]},
+               {"role": "tool", "tool_call_id": "c1", "content": '{"sky": "sunny"}'}]
+    flat = adapt(foreign, needs_signatures=True)  # a Groq tool call going to Gemini
+    assert [m["role"] for m in flat] == ["user", "assistant", "user"]
+    assert "get_weather" in flat[1]["content"] and "sunny" in flat[2]["content"]
+    signed = [foreign[0], {"role": "assistant", "content": None,
+              "tool_calls": [{**call, "extra_content": {"google": {"thought_signature": "abc"}}}]}, foreign[2]]
+    assert adapt(signed, needs_signatures=True) == signed  # Gemini's own tool calls are left alone
+    cleaned = adapt(signed, needs_signatures=False)  # a Gemini tool call going to Groq
+    assert "extra_content" not in cleaned[1]["tool_calls"][0]
+    earlier_turn = [{"role": "user", "content": "old"}, foreign[1], foreign[2], {"role": "user", "content": "new question"}]
+    assert adapt(earlier_turn, needs_signatures=True) == earlier_turn  # only the current turn needs signatures
