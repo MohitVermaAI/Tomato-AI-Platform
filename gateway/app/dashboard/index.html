@@ -76,7 +76,7 @@
       const [s, t] = await Promise.all([api("/api/admin/summary?hours=" + $("hours").value), api("/api/admin/traces?limit=20")]);
       const cards = [
         ["Requests", s.requests], ["p50 latency", fmt(s.p50_ms, " ms")], ["p95 latency", fmt(s.p95_ms, " ms")],
-        ["Gateway overhead p95", fmt(s.overhead_p95_ms, " ms")], ["Error rate (5xx)", pct(s.error_rate)],
+        ["Gateway overhead p95 (excl. embedding API)", fmt(s.overhead_p95_ms, " ms")], ["Error rate (5xx)", pct(s.error_rate)],
         ["Rejected (4xx)", pct(s.rejected_rate)], ["Cache hit rate", pct(s.cache_hit_rate)],
         ["Fallback rate", pct(s.fallback_rate)], ["Spend", "INR " + s.spend_inr.toFixed(4)], ["Tokens", s.tokens],
       ];

@@ -22,6 +22,7 @@ class RequestTrace:
     route_started: float | None = None
     route_ended: float | None = None
     emitted: bool = False
+    external: float = 0.0  # seconds spent waiting for other services (the embedding API)
 
     def route_start(self):
         self.route_started = self.route_started or time.monotonic()
@@ -40,6 +41,7 @@ class RequestTrace:
             overhead = self.route_started - self.started
             if not self.deferred and self.route_ended:
                 overhead += now - self.route_ended
+        overhead = max(0.0, overhead - self.external)
         pipeline.enqueue({
             "ts": time.time(), "team_id": self.team_id, "policy": self.policy,
             "model": self.model, "provider": self.provider, "status": self.status,

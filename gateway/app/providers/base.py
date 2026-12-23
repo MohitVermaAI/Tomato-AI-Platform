@@ -1,4 +1,5 @@
 """Every provider exposes the same interface: send(body) -> httpx.Response."""
+import asyncio
 import json
 import httpx
 from ..core import config
@@ -30,11 +31,13 @@ class MockProvider(Provider):
         super().__init__(name, "", "", "mock-model", 1.0, 1.0, 0)
 
     async def send(self, body: dict) -> httpx.Response:
+        if config.MOCK_DELAY_MS:
+            await asyncio.sleep(config.MOCK_DELAY_MS / 1000)
         text = f"Hello from {self.name}"
         usage = {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8}
         if body.get("stream"):
-            chunks = [{"choices": [{"index": 0, "delta": {"content": text}}]},
-                      {"choices": [], "usage": usage}]
+            chunks = [{"choices": [{"index": 0, "delta": {"content": word + " "}}]} for word in text.split()]
+            chunks.append({"choices": [], "usage": usage})
             sse = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
             return httpx.Response(200, content=sse.encode())
         message = {"role": "assistant", "content": text}

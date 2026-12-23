@@ -1,6 +1,7 @@
 """Teams, API keys and usage totals."""
 import hashlib
 import secrets
+import time
 from sqlalchemy import JSON, ForeignKey, Index, insert, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -59,10 +60,24 @@ async def create_team(**fields) -> str:
     return key
 
 
+team_cache: dict[str, tuple[float, Team]] = {}  # key hash -> (expires, team)
+TEAM_CACHE_SECONDS = 30
+
+
 async def find_team(key: str) -> Team | None:
-    query = select(Team).join(ApiKey).where(ApiKey.key_hash == hash_key(key))
+    """Teams rarely change, so a valid key is remembered for a short time instead of asking the database."""
+    key_hash = hash_key(key)
+    cached = team_cache.get(key_hash)
+    if cached and cached[0] > time.monotonic():
+        return cached[1]
+    query = select(Team).join(ApiKey).where(ApiKey.key_hash == key_hash)
     async with Session() as session:
-        return await session.scalar(query)
+        team = await session.scalar(query)
+    if team is not None:  # unknown keys are never cached, so a new key works at once
+        if len(team_cache) > 10000:
+            team_cache.clear()
+        team_cache[key_hash] = (time.monotonic() + TEAM_CACHE_SECONDS, team)
+    return team
 
 
 async def get_usage(team_id: int) -> Usage:

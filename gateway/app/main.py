@@ -5,6 +5,7 @@ from .api import admin, chat, eval_hooks, registry as prompt_api
 from .cache import semantic
 from .db import registry
 from .db.store import init_db
+from .limits import usage
 from .providers.base import load_providers
 from .tracing import pipeline
 
@@ -15,9 +16,11 @@ async def lifespan(app: FastAPI):
     await registry.fail_interrupted()
     warm = asyncio.create_task(semantic.warm_up())
     worker = pipeline.start()
+    flusher = usage.start()
     yield
     warm.cancel()
     await pipeline.stop(worker)  # write any traces still waiting
+    await usage.stop(flusher)
 
 
 app = FastAPI(title="Tomato AI Gateway", lifespan=lifespan)

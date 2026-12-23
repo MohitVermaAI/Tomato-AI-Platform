@@ -8,6 +8,7 @@ import json
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from app.db import store
 from app.main import app
 from app.routing.router import breakers
 
@@ -234,3 +235,23 @@ def test_identical_prompt_text_does_not_create_a_new_version(client):
     first = admin_post(client, "/api/admin/prompts", {"name": "same", "template": "Same {{x}}"}).json()
     again = admin_post(client, "/api/admin/prompts", {"name": "same", "template": "Same {{x}}"}).json()
     assert first["version"] == again["version"] == 1 and again["created"] is False
+
+
+def test_usage_is_written_to_the_database_in_the_background(client):
+    import time
+    key = client.post("/api/eval/team").json()["api_key"]
+    auth = {"Authorization": f"Bearer {key}"}
+    chat(client, auth)
+    assert client.get("/v1/usage", headers=auth).json()["tokens"] == 8  # visible at once, from memory
+    time.sleep(1.5)  # the background task writes once per second
+    team = client.portal.call(store.find_team, key)
+    assert client.portal.call(store.get_usage, team.id).tokens == 8
+
+
+def test_cache_memory_is_limited(monkeypatch):
+    from app.cache import semantic
+    monkeypatch.setattr(semantic, "MAX_TOTAL", 3)
+    semantic.entries.clear()
+    for number in range(6):
+        semantic.save(f"scope{number % 2}", f"question {number}", [1.0, 0.0], "answer")
+    assert sum(len(v) for v in semantic.entries.values()) == 3

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -9,6 +10,7 @@ from ..db import store
 from ..guardrails import pii, schema
 from ..guardrails.topics import blocked_topic
 from ..limits import budget, rate
+from ..limits import usage as usage_totals
 from ..routing.policy import order
 from ..routing.router import AllProvidersFailed, chaos_failed, route
 from ..tracing.trace import RequestTrace
@@ -39,8 +41,8 @@ async def usage(request: Request):
     team = await store.find_team(bearer(request))
     if team is None:
         return error(401, "Invalid API key", "authentication_error")
-    used = await store.get_usage(team.id)
-    return {"tokens": used.tokens, "cost_inr": used.cost_inr, "budget_inr": team.budget_inr,
+    tokens, cost_inr = await usage_totals.get(team.id)
+    return {"tokens": tokens, "cost_inr": cost_inr, "budget_inr": team.budget_inr,
             "cache_hit_rate": semantic.hit_rate(team.id)}
 
 
@@ -121,7 +123,9 @@ async def handle(request: Request, trace: RequestTrace):
     query = None if has_pii or chaos else semantic.query_for(team.id, body)
     vector = None
     if query:
+        waited = time.monotonic()
         answer, vector = await semantic.lookup(team.id, *query)
+        trace.external += time.monotonic() - waited  # time spent waiting for the embedding API
         if answer is not None:
             trace.cache_hit, trace.provider = True, "cache"
             await settle()
