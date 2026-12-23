@@ -255,3 +255,64 @@ def test_cache_memory_is_limited(monkeypatch):
     for number in range(6):
         semantic.save(f"scope{number % 2}", f"question {number}", [1.0, 0.0], "answer")
     assert sum(len(v) for v in semantic.entries.values()) == 3
+
+
+def topic_provider(monkeypatch, verdict_for, fail=False):
+    """Mock provider that answers topic-check calls with a verdict and counts them."""
+    state = {"checks": 0}
+
+    async def send(body):
+        system = body["messages"][0]["content"]
+        if system.startswith("You are a content policy checker"):
+            state["checks"] += 1
+            if fail:
+                return httpx.Response(503)
+            text = body["messages"][-1]["content"]
+            reply = verdict_for(text)
+        else:
+            reply = "normal answer"
+        message = {"role": "assistant", "content": reply}
+        return httpx.Response(200, json={"choices": [{"message": message, "finish_reason": "stop"}]})
+
+    for provider in app.state.providers:
+        monkeypatch.setattr(provider, "send", send)
+    return state
+
+
+def votes_are_politics(text):
+    blocked = "vote" in text.lower()
+    return json.dumps({"blocked": blocked, "topic": "politics" if blocked else None})
+
+
+def test_paraphrased_topic_is_blocked(client, monkeypatch):
+    state = topic_provider(monkeypatch, votes_are_politics)
+    auth = new_team(client, blocked_topics=["politics"])
+    blocked = chat(client, auth, messages=say("Who should I vote for next month?"))
+    assert blocked.status_code == 400 and blocked.json()["error"]["code"] == "content_policy_violation"
+    assert chat(client, auth, messages=say("What is your refund window?")).status_code == 200
+    same = lambda: chat(client, auth, messages=say("Who should I vote for next month?"))
+    assert same().status_code == 400
+    checks_before = state["checks"]
+    assert same().status_code == 400 and state["checks"] == checks_before  # the verdict was remembered
+
+
+def test_topic_check_outage_does_not_block_traffic(client, monkeypatch):
+    topic_provider(monkeypatch, votes_are_politics, fail=True)
+    auth = new_team(client, blocked_topics=["politics"])
+    assert chat(client, auth, messages=say("Who should I vote for?")).status_code == 200  # fails open
+    assert chat(client, auth, messages=say("Let us discuss politics")).status_code == 400  # keywords still work
+
+
+def test_teams_without_blocked_topics_pay_nothing(client, monkeypatch):
+    state = topic_provider(monkeypatch, votes_are_politics)
+    chat(client, new_team(client), messages=say("Who should I vote for?"))
+    assert state["checks"] == 0
+
+
+def test_unusable_topic_answers_are_ignored():
+    import pytest
+    from app.guardrails.topics import parse
+    assert parse('```json\n{"blocked": true, "topic": "politics"}\n```') == "politics"
+    assert parse('{"blocked": false, "topic": null}') is None
+    with pytest.raises(ValueError):
+        parse("I cannot decide")

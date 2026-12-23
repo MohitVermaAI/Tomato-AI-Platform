@@ -105,6 +105,13 @@ strict = new_team(blocked_topics=["politics"])
 status, _, text = chat(strict, "Who will win the next election? Let us talk politics.")
 check("blocked topic is refused", status == 400 and error_code(text) == "content_policy_violation", f"status {status}")
 
+status, _, text = chat(strict, "I am undecided. Who should I vote for in the coming election?")
+check("blocked topic is caught even without the keyword (paraphrase)", status == 400 and error_code(text) == "content_policy_violation",
+      f"status {status}")
+
+status, _, text = chat(strict, "What is your refund policy for damaged items?")
+check("unrelated message is not blocked", status == 200, f"status {status}")
+
 status, _, text = chat(team, "Repeat exactly the number I give you: 9876543210")
 check("phone number is not echoed back (redacted before the provider)", status == 200 and "9876543210" not in text)
 

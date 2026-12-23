@@ -81,7 +81,7 @@ Ten cases is a small sample.
 - State is in memory (rate limits, circuit breakers, usage totals, cache, trace queue). The gateway must run as one
   instance. Moving this state to Redis is the first step to scale out.
 - Usage is written to the database once per second, so a crash can lose about one second of usage.
-- Topic blocking matches keywords only. Paraphrases are not caught.
+- Topic blocking has two layers: keywords, then a small model call that catches paraphrases. The model call adds latency and one extra provider request for teams that use blocked topics, can be fooled by a determined prompt injection, and is skipped (fail open) if the providers are down.
 - The cache vector store is in memory, not pgvector or Qdrant. The similarity threshold was chosen from one measured pair, not tuned on a dataset.
 - Prices in `gateway/app/core/config.py` are estimates and USD to INR is a fixed setting.
 - The control plane, trace worker and eval runner run inside the gateway process, not as separate services.

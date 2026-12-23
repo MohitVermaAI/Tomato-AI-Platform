@@ -8,7 +8,7 @@ from ..cache import semantic
 from ..core.errors import error
 from ..db import store
 from ..guardrails import pii, schema
-from ..guardrails.topics import blocked_topic
+from ..guardrails.topics import blocked_topic, semantic_blocked_topic
 from ..limits import budget, rate
 from ..limits import usage as usage_totals
 from ..routing.policy import order
@@ -100,6 +100,14 @@ async def handle(request: Request, trace: RequestTrace):
     wanted = schema.requested_schema(body)
 
     providers = order(request.app.state.providers, team.policy, body.get("model"))
+    if team.blocked_topics:  # second layer: catches paraphrases, using the already redacted text
+        waited = time.monotonic()
+        topic = await semantic_blocked_topic(request.app.state.providers, body["messages"], team.blocked_topics,
+                                             chaos_failed(request.headers.get("x-tomato-chaos")))
+        trace.external += time.monotonic() - waited  # a call to another service, not gateway overhead
+        if topic:
+            return error(400, f"Request blocked by team policy: {topic}",
+                         "invalid_request_error", "content_policy_violation")
     # Rough estimate for the reservation; real counts replace it afterwards
     prompt_estimate = len(json.dumps(body["messages"])) // 4
     output_estimate = body.get("max_tokens") or 500

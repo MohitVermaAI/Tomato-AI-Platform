@@ -56,7 +56,13 @@ The chaos header skips a provider for that request only and does not touch the b
 ## Guardrails
 
 PII (email, Indian phone numbers, Aadhaar, PAN) is replaced with placeholders in every message, including tool results,
-before a provider sees it. Traces store only metadata, never prompts or answers. A blocked topic returns 400.
+before a provider sees it. Traces store only metadata, never prompts or answers.
+
+Blocked topics are checked in two layers, both returning 400 `content_policy_violation`. First a keyword match (free, instant).
+If that finds nothing and the team has blocked topics, a small model call (cheapest provider, temperature 0) classifies the redacted
+message, which catches paraphrases such as "who should I vote for?" for the topic "politics". Verdicts are remembered for 10 minutes.
+If no provider can answer the check, the request is allowed and only the keyword layer applied. The check was chosen over
+embedding similarity because a similarity threshold for short topic words could not be calibrated without real data.
 For JSON output the gateway puts the schema in a system message, validates the answer, and on failure
 retries once with the validation error. If that fails too the caller gets a 502.
 
