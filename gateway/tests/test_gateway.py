@@ -316,3 +316,9 @@ def test_unusable_topic_answers_are_ignored():
     assert parse('{"blocked": false, "topic": null}') is None
     with pytest.raises(ValueError):
         parse("I cannot decide")
+
+
+def test_models_endpoint(client):
+    ids = [m["id"] for m in client.get("/v1/models", headers=new_team(client)).json()["data"]]
+    assert "auto" in ids and "cheapest" in ids
+    assert client.get("/v1/models").status_code == 401

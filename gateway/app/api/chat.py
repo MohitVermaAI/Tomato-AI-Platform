@@ -36,6 +36,15 @@ def as_response(content: str, stream: bool, provider: str, model: str = "cache")
     return Response(sse, headers=headers, media_type="text/event-stream")
 
 
+@router.get("/v1/models")
+async def models(request: Request):
+    """Lets OpenAI-style clients list what they can ask for. Any other name is routed by the team policy."""
+    if await store.find_team(bearer(request)) is None:
+        return error(401, "Invalid API key", "authentication_error")
+    names = ["auto", "cheapest", "fastest", "quality"] + [p.model for p in request.app.state.providers]
+    return {"object": "list", "data": [{"id": n, "object": "model", "created": 0, "owned_by": "tomato"} for n in names]}
+
+
 @router.get("/v1/usage")
 async def usage(request: Request):
     team = await store.find_team(bearer(request))
