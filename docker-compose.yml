@@ -4,3 +4,11 @@ services:
     env_file: .env
     ports: ["8000:8000"]
     restart: unless-stopped
+  refund-agent:
+    build: ./refund-agent
+    environment:
+      GATEWAY_URL: http://gateway:8000
+      GATEWAY_API_KEY: ${AGENT_API_KEY}
+    ports: ["8100:8100"]
+    depends_on: [gateway]
+    restart: unless-stopped
