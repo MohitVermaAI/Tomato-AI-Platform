@@ -359,3 +359,17 @@ def test_history_is_adapted_per_provider():
     assert "extra_content" not in cleaned[1]["tool_calls"][0]
     earlier_turn = [{"role": "user", "content": "old"}, foreign[1], foreign[2], {"role": "user", "content": "new question"}]
     assert adapt(earlier_turn, needs_signatures=True) == earlier_turn  # only the current turn needs signatures
+
+
+def test_503_says_why_each_provider_was_not_used(client, monkeypatch):
+    async def broken(body):
+        return httpx.Response(503)
+
+    for provider in app.state.providers:
+        monkeypatch.setattr(provider, "send", broken)
+    breakers.clear()
+    r = chat(client, new_team(client), "fail-provider=mock-b")
+    assert r.status_code == 503
+    message = r.json()["error"]["message"]
+    assert "mock-a: status 503" in message and "mock-b: skipped (chaos header)" in message
+    breakers.clear()

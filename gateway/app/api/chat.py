@@ -162,10 +162,10 @@ async def handle(request: Request, trace: RequestTrace):
     trace.route_start()
     try:
         provider, upstream, first, rest = await route(providers, body, failed)
-    except AllProvidersFailed:
+    except AllProvidersFailed as failure:
         trace.route_end()
         await settle()
-        return error(503, "All providers failed", "provider_error")
+        return error(503, f"All providers failed ({failure})", "provider_error")
     except BaseException:
         await settle()
         raise
@@ -244,10 +244,10 @@ async def structured(providers, body, failed, wanted, settle, trace):
         try:
             trace.route_start()
             provider, upstream, _, _ = await route(providers, request, failed)
-        except AllProvidersFailed:
+        except AllProvidersFailed as failure:
             trace.route_end()
             await finish()
-            return error(503, "All providers failed", "provider_error")
+            return error(503, f"All providers failed ({failure})", "provider_error")
         trace.route_end()
         trace.provider, trace.fallback = provider.name, provider is not providers[0]
         if upstream.status_code != 200:
