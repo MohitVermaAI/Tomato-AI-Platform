@@ -78,3 +78,12 @@ def test_agent_escalates_when_it_loops():
     chat, _ = scripted([call("get_order", {"order_id": "TOM-1001"})])  # never finishes
     result = asyncio.run(agent.run("hello", chat, prompt))
     assert result["actions"][-1]["tool"] == "escalate_to_human" and len(orders.tickets) == 1
+
+
+def test_reset_restores_the_demo_orders():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    tools.issue_refund("TOM-1001", 549, "damaged")
+    assert orders.orders["TOM-1001"]["refund"] is not None
+    assert TestClient(app).post("/reset").json() == {"status": "reset"}
+    assert orders.orders["TOM-1001"]["refund"] is None and orders.orders["TOM-1008"]["refund"] is not None

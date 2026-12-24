@@ -15,8 +15,13 @@ button{background:var(--accent);color:#fff;border:0;margin-top:8px;cursor:pointe
 </style></head><body><h1>Tomato Refund Agent</h1>
 <p>Try order IDs TOM-1001 to TOM-1008.</p>
 <textarea id="m" rows="3">My pizza from order TOM-1001 arrived damaged. I want a refund.</textarea>
-<button id="go">Send</button><h3>Reply</h3><p id="reply"></p><h3>What the agent did</h3><pre id="log"></pre>
+<button id="go">Send</button><button id="reset" style="background:var(--card);color:var(--text);border:1px solid var(--line)">Reset demo data</button><h3>Reply</h3><p id="reply"></p><h3>What the agent did</h3><pre id="log"></pre>
 <script>
+document.getElementById("reset").onclick = async () => {
+  await fetch("/reset", {method: "POST"});
+  document.getElementById("reply").textContent = "Demo orders were reset.";
+  document.getElementById("log").textContent = "";
+};
 document.getElementById("go").onclick = async () => {
   const r = await fetch("/resolve", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({message: document.getElementById("m").value})});
   const d = await r.json();
@@ -43,6 +48,13 @@ async def health():
 @app.get("/orders")
 async def list_orders():
     return {oid: {k: v for k, v in o.items() if k != "customer_phone"} for oid, o in orders.orders.items()}
+
+
+@app.post("/reset")
+async def reset():
+    """Puts the mock orders back to their starting state, so the demo can be repeated."""
+    orders.reset()
+    return {"status": "reset"}
 
 
 @app.post("/resolve")
