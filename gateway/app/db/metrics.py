@@ -4,7 +4,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from collections import defaultdict
 from sqlalchemy import select
-from .store import Session, Trace
+from .store import Session, Team, Trace
 
 
 def percentile(values: list, p: int):
@@ -62,6 +62,8 @@ async def summary_between(since: float, until: float | None, label: dict) -> dic
         by_team[r.team_id].append(r)
         if r.provider:
             by_provider[r.provider].append(r)
+    async with Session() as session:
+        names = dict((await session.execute(select(Team.id, Team.name))).all())
     total = group(rows)
     total.update(
         rejected_rate=rate(sum(400 <= r.status < 500 for r in rows), len(rows)),  # 4xx: limits, policy
@@ -71,7 +73,7 @@ async def summary_between(since: float, until: float | None, label: dict) -> dic
     )
     return {
         **label, **total,
-        "by_team": sorted(({"team_id": k, **group(v)} for k, v in by_team.items()),
+        "by_team": sorted(({"team_id": k, "name": names.get(k), **group(v)} for k, v in by_team.items()),
                           key=lambda t: -t["spend_inr"]),
         "by_provider": [{"provider": k, **group(v)} for k, v in by_provider.items()],
     }

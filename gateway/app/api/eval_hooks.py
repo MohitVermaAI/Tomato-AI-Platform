@@ -23,7 +23,8 @@ async def create_team(data: TeamIn | None = None):
         return error(404, "Not found", "not_found")
     fields = (data or TeamIn()).model_dump()
     fields["policy"] = fields["policy"] or config.DEFAULT_POLICY
-    return {"api_key": await store.create_team(**fields)}
+    key, _ = await store.create_team(**fields)
+    return {"api_key": key}
 
 
 @router.get("/providers")

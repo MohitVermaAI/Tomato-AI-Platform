@@ -3,7 +3,7 @@
 from typing import Any, Literal
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
-from .api.admin import token_ok
+from .api.admin import mcp_token_ok
 from .db import metrics, registry
 from .routing.router import breakers
 
@@ -52,7 +52,7 @@ async def provider_health(period: Period = "last_hour") -> dict[str, Any]:
     data = await metrics.summary_between(since, until, {"period": period, **label})
     return {"period": period, **label, "providers": [
         {**p, "circuit_breaker": breakers[p["provider"]].state() if p["provider"] in breakers else "closed"}
-        for p in data["by_provider"]]}
+        for p in data["by_provider"] if p["provider"] != "cache"]}  # the cache is not a provider
 
 
 @mcp.tool()
@@ -78,7 +78,7 @@ class McpAuth:
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http" and scope["path"].startswith("/mcp"):
             given = dict(scope["headers"]).get(b"authorization", b"").decode().removeprefix("Bearer ")
-            if not token_ok(given):
+            if not mcp_token_ok(given):
                 body = b'{"error": {"message": "Invalid admin token", "type": "authentication_error"}}'
                 await send({"type": "http.response.start", "status": 401,
                             "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})

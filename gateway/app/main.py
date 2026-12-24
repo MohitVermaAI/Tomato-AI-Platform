@@ -1,7 +1,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
-from .api import admin, chat, eval_hooks, registry as prompt_api
+from .api import admin, chat, control, eval_hooks, registry as prompt_api
 from .cache import semantic
 from .db import registry
 from .db.store import init_db
@@ -30,6 +30,7 @@ app.state.providers = load_providers()
 app.include_router(chat.router)
 app.include_router(eval_hooks.router)
 app.include_router(admin.router)
+app.include_router(control.router)
 app.include_router(prompt_api.router)
 app.router.routes.extend(mcp.streamable_http_app().routes)  # serves POST /mcp
 app.add_middleware(McpAuth)

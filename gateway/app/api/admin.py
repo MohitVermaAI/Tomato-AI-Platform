@@ -14,6 +14,11 @@ def token_ok(given: str) -> bool:
     return bool(config.ADMIN_TOKEN) and secrets.compare_digest(given.encode(), config.ADMIN_TOKEN.encode())
 
 
+def mcp_token_ok(given: str) -> bool:
+    """/mcp accepts its own read-only token as well as the admin token."""
+    return token_ok(given) or (bool(config.MCP_TOKEN) and secrets.compare_digest(given.encode(), config.MCP_TOKEN.encode()))
+
+
 def authorized(request: Request) -> bool:
     return token_ok(request.headers.get("authorization", "").removeprefix("Bearer "))
 
@@ -21,6 +26,11 @@ def authorized(request: Request) -> bool:
 @router.get("/dashboard", include_in_schema=False)
 async def dashboard():
     return FileResponse(Path(__file__).parent.parent / "dashboard" / "index.html")
+
+
+@router.get("/admin", include_in_schema=False)
+async def admin_page():
+    return FileResponse(Path(__file__).parent.parent / "dashboard" / "admin.html")
 
 
 @router.get("/api/admin/summary")

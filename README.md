@@ -28,7 +28,7 @@ Both run on Render's free plan and sleep after 15 idle minutes, so the first req
 | M6 Versioned prompts, eval runs, promotion without a deploy | Done | `gateway/app/db/registry.py`, `gateway/app/evals/` |
 | M7 Async traces, dashboard (p50, p95, errors, spend by team) | Done | `gateway/app/tracing/`, `/dashboard` |
 | M8 Refund agent through the gateway | Done | `refund-agent/` |
-| G1 Admin UI | Partly: read-only dashboard, no UI for teams, keys or budgets | |
+| G1 Admin UI and control plane: named teams, limits, policies, key creation and revoking | Done | `/admin`, `gateway/app/api/control.py` |
 | G2 Load test | Done, numbers below | `scripts/load_test.py` |
 | G3 Shadow traffic | Not done | |
 | Bonus: MCP server over the platform | Done | `gateway/app/mcp_server.py` |
@@ -41,7 +41,7 @@ cd gateway
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 cp ../.env.example ../.env          # then fill in the keys and ADMIN_TOKEN
-.venv/bin/python -m pytest          # 35 tests, no API keys needed
+.venv/bin/python -m pytest          # 41 tests, no API keys needed
 .venv/bin/python -m uvicorn app.main:app --env-file ../.env
 ```
 
@@ -55,11 +55,12 @@ Deployment used for the live link: Render (Docker, root directory `gateway`) wit
 | `POST /v1/chat/completions` | team key | OpenAI-compatible, `stream` and `tools` supported. Header `X-Tomato-Chaos: fail-provider=<name>` treats a provider as failing for that request |
 | `GET /v1/models` | team key | Model names a client may use. Unknown names are routed by policy |
 | `GET /v1/usage` | team key | Tokens, rupees spent, cache hit rate |
-| `POST /mcp` | `ADMIN_TOKEN` | MCP server (streamable HTTP), see below |
+| `POST /mcp` | `MCP_TOKEN` or `ADMIN_TOKEN` | MCP server (streamable HTTP), see below |
 | `POST /v1/prompts/{name}/render` | team key | The live version of a prompt, with variables filled in |
 | `POST /api/eval/team`, `GET /api/eval/providers` | none, only if `ENABLE_TEST_HOOKS=true` | Hooks for the automated tests |
 | `GET /dashboard`, `GET /api/admin/summary`, `GET /api/admin/traces` | `ADMIN_TOKEN` | Dashboard data |
 | `/api/admin/prompts`, `/promote`, `/datasets`, `/evals` | `ADMIN_TOKEN` | Prompt registry and eval runs |
+| `GET /admin` (page), `/api/admin/teams`, `/api/admin/teams/{id}/keys`, `DELETE /api/admin/keys/{key_id}` | `ADMIN_TOKEN` | Create, list and change teams and limits, create and revoke keys. Keys are shown once and stored only as hashes |
 
 Any model name the gateway does not know (for example `"auto"`) is routed by the team's policy.
 
@@ -71,9 +72,10 @@ numbers only, never prompts or answers): `top_spenders`, `team_usage`, `platform
 `last_24h`, `last_7d`; days are calendar days in Indian time.
 
 Connect any MCP client that supports streamable HTTP to `https://<gateway>/mcp` with the header
-`Authorization: Bearer <ADMIN_TOKEN>`. To try it from a terminal:
+`Authorization: Bearer <MCP_TOKEN>`. `MCP_TOKEN` is a separate read-only token that is accepted only on `/mcp`, so it can be shared
+without giving admin access. To try it from a terminal:
 
-    ADMIN_TOKEN=... BASE=https://<gateway> python3 scripts/mcp_demo.py
+    ADMIN_TOKEN=<MCP_TOKEN or ADMIN_TOKEN> BASE=https://<gateway> python3 scripts/mcp_demo.py
 
 ## Measured results
 

@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tomato AI Gateway Admin</title>
+<style>
+  :root { --bg:#f7f7f5; --card:#fff; --text:#1c1c1a; --muted:#6b6b66; --line:#e3e3de; --accent:#d9381e; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#151514; --card:#1f1f1d; --text:#ecece8; --muted:#9a9a93; --line:#33332f; --accent:#ff6a4d; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:24px; background:var(--bg); color:var(--text); font:14px/1.5 system-ui, sans-serif; }
+  h1 { font-size:20px; margin:0 0 4px; } h2 { font-size:15px; margin:0 0 10px; }
+  a { color:var(--accent); }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; margin:16px 0; overflow-x:auto; }
+  label { display:block; font-size:12px; color:var(--muted); margin-bottom:2px; }
+  input, select, button, textarea { font:inherit; color:var(--text); background:var(--card); border:1px solid var(--line); border-radius:6px; padding:6px 10px; }
+  button.primary { background:var(--accent); color:#fff; border:0; cursor:pointer; }
+  button.small { padding:2px 8px; cursor:pointer; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; align-items:end; }
+  table { width:100%; border-collapse:collapse; white-space:nowrap; }
+  th, td { text-align:left; padding:6px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; }
+  .muted { color:var(--muted); } .revoked { text-decoration:line-through; color:var(--muted); }
+  #status { color:var(--muted); font-size:12px; margin-left:8px; }
+  dialog { background:var(--card); color:var(--text); border:1px solid var(--line); border-radius:10px; padding:18px; max-width:520px; width:90%; }
+  dialog code { display:block; padding:10px; background:var(--bg); border-radius:6px; word-break:break-all; margin:10px 0; }
+</style>
+</head>
+<body>
+<h1>Admin</h1>
+<div><a href="/dashboard">Dashboard</a> <span id="status"></span> <button class="small" id="logout">Change token</button></div>
+
+<section>
+  <h2>New team</h2>
+  <div class="grid" id="new-team"></div>
+  <p><button class="primary" id="create">Create team and key</button></p>
+</section>
+
+<section>
+  <h2>Teams</h2>
+  <table id="teams"></table>
+</section>
+
+<dialog id="key-dialog">
+  <b>API key (shown once)</b>
+  <code id="key-text"></code>
+  <button id="copy">Copy</button> <button id="close-key">Close</button>
+</dialog>
+
+<dialog id="edit-dialog">
+  <b id="edit-title"></b>
+  <div class="grid" id="edit-form" style="margin-top:10px"></div>
+  <p><button class="primary" id="save">Save</button> <button id="close-edit">Cancel</button></p>
+</dialog>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const FIELDS = [
+    ["name", "Name", "text"], ["policy", "Routing policy", "select"], ["rpm", "Requests per minute (blank = no limit)", "number"],
+    ["budget_inr", "Budget in INR (blank = no limit)", "number"], ["token_budget", "Token budget (blank = no limit)", "number"],
+    ["blocked_topics", "Blocked topics, comma separated", "text"],
+  ];
+  let teams = [];
+
+  function token() {
+    let t = sessionStorage.getItem("admin_token");
+    if (!t) { t = prompt("Admin token"); if (t) sessionStorage.setItem("admin_token", t); }
+    return t || "";
+  }
+
+  async function api(method, path, body) {
+    const res = await fetch(path, { method, headers: { Authorization: "Bearer " + token(), "Content-Type": "application/json" },
+                                    body: body ? JSON.stringify(body) : undefined });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401) { sessionStorage.removeItem("admin_token"); throw new Error("Wrong admin token"); }
+    if (!res.ok) throw new Error((data.error && data.error.message) || (data.detail && JSON.stringify(data.detail)) || res.status);
+    return data;
+  }
+
+  function buildForm(container, prefix, values) {
+    container.replaceChildren();
+    for (const [key, label, type] of FIELDS) {
+      const wrap = document.createElement("div");
+      const l = document.createElement("label"); l.textContent = label;
+      let input;
+      if (type === "select") {
+        input = document.createElement("select");
+        for (const p of ["cheapest", "fastest", "quality"]) { const o = document.createElement("option"); o.value = o.textContent = p; input.appendChild(o); }
+      } else { input = document.createElement("input"); input.type = type; if (type === "number") input.step = "any"; }
+      input.id = prefix + key;
+      const v = values ? values[key] : null;
+      input.value = key === "blocked_topics" ? (v || []).join(", ") : (v === null || v === undefined ? "" : v);
+      wrap.append(l, input); container.appendChild(wrap);
+    }
+  }
+
+  function readForm(prefix) {
+    const num = (id) => { const v = $(prefix + id).value.trim(); return v === "" ? null : Number(v); };
+    return {
+      name: $(prefix + "name").value.trim(), policy: $(prefix + "policy").value, rpm: num("rpm"), budget_inr: num("budget_inr"),
+      token_budget: num("token_budget"),
+      blocked_topics: $(prefix + "blocked_topics").value.split(",").map((t) => t.trim()).filter(Boolean),
+    };
+  }
+
+  function showKey(key) { $("key-text").textContent = key; $("key-dialog").showModal(); }
+  function say(text) { $("status").textContent = text; }
+
+  function button(label, onclick) {
+    const b = document.createElement("button"); b.className = "small"; b.textContent = label; b.onclick = onclick; return b;
+  }
+
+  async function load() {
+    try {
+      teams = (await api("GET", "/api/admin/teams")).teams;
+      const t = $("teams"); t.replaceChildren();
+      const head = t.insertRow();
+      ["ID", "Name", "Policy", "RPM", "Budget INR", "Spent INR", "Tokens used", "Blocked topics", "Keys", ""].forEach((h) => {
+        const th = document.createElement("th"); th.textContent = h; head.appendChild(th); });
+      for (const team of teams) {
+        const row = t.insertRow();
+        [team.id, team.name || "(no name)", team.policy, team.rpm ?? "-", team.budget_inr ?? "-", team.spend_inr, team.tokens_used,
+         team.blocked_topics.join(", ") || "-"].forEach((v) => { row.insertCell().textContent = v; });
+        const keys = row.insertCell();
+        for (const k of team.keys) {
+          const line = document.createElement("div");
+          const label = document.createElement("span");
+          label.textContent = (k.prefix || "tk-") + "…" + (k.revoked ? " (revoked)" : " ");
+          if (k.revoked) label.className = "revoked";
+          line.appendChild(label);
+          if (!k.revoked) line.appendChild(button("Revoke", async () => {
+            if (!confirm("Revoke this key? Apps using it stop working at once.")) return;
+            try { await api("DELETE", "/api/admin/keys/" + k.key_id); say("Key revoked"); load(); } catch (e) { say(e.message); }
+          }));
+          keys.appendChild(line);
+        }
+        const actions = row.insertCell();
+        actions.append(button("Edit", () => openEdit(team)), " ", button("New key", async () => {
+          try { showKey((await api("POST", "/api/admin/teams/" + team.id + "/keys")).api_key); load(); } catch (e) { say(e.message); }
+        }));
+      }
+      say("Updated " + new Date().toLocaleTimeString());
+    } catch (e) { say(e.message); }
+  }
+
+  let editing = null;
+  function openEdit(team) {
+    editing = team; $("edit-title").textContent = "Edit team " + team.id + (team.name ? " (" + team.name + ")" : "");
+    buildForm($("edit-form"), "e_", team); $("e_policy").value = team.policy; $("edit-dialog").showModal();
+  }
+
+  $("create").onclick = async () => {
+    const body = readForm("n_");
+    if (!body.name) { say("Give the team a name"); return; }
+    try { const r = await api("POST", "/api/admin/teams", body); showKey(r.api_key); say("Team " + r.team_id + " created"); buildForm($("new-team"), "n_", null); load(); }
+    catch (e) { say(e.message); }
+  };
+  $("save").onclick = async () => {
+    try { await api("PATCH", "/api/admin/teams/" + editing.id, readForm("e_")); $("edit-dialog").close(); say("Saved"); load(); }
+    catch (e) { say(e.message); }
+  };
+  $("copy").onclick = () => navigator.clipboard.writeText($("key-text").textContent).then(() => say("Key copied"));
+  $("close-key").onclick = () => $("key-dialog").close();
+  $("close-edit").onclick = () => $("edit-dialog").close();
+  $("logout").onclick = () => { sessionStorage.removeItem("admin_token"); load(); };
+
+  buildForm($("new-team"), "n_", null);
+  load();
+</script>
+</body>
+</html>

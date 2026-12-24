@@ -87,4 +87,5 @@ and hides it from clients that did not request it). Cost is tokens times the con
 
 The control plane, trace worker and eval runner are modules in the gateway process, not separate deployments, to fit a free
 single-service deployment. The trace queue is in memory, not Redis Streams or Kafka. The vector store is in memory.
-There is a dashboard but no UI to manage teams, keys or budgets.
+Teams and keys are managed through the admin API and the `/admin` page, which live in the gateway process too.
+Rate limits and budgets are enforced in memory, so a change made in the admin UI applies to the next request on that instance only.

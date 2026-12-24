@@ -27,7 +27,7 @@
 </head>
 <body>
 <header>
-  <h1>Tomato AI Gateway</h1>
+  <h1>Tomato AI Gateway <a href="/admin" style="font-size:13px;font-weight:400;margin-left:12px;color:var(--accent)">Admin</a></h1>
   <div>
     <select id="hours"><option value="1">Last hour</option><option value="24" selected>Last 24 hours</option><option value="168">Last 7 days</option></select>
     <button id="logout">Change token</button>
@@ -88,7 +88,7 @@
       }));
       const top = Math.max(0, ...s.by_team.map((x) => x.spend_inr));
       table($("teams"), ["Team", "Requests", "Spend (INR)", "", "Tokens", "p95 ms", "Errors"],
-        s.by_team.map((x) => ["Team " + x.team_id, x.requests, x.spend_inr.toFixed(4), bar(x.spend_inr, top), x.tokens, fmt(x.p95_ms), pct(x.error_rate)]));
+        s.by_team.map((x) => [x.name || "Team " + x.team_id, x.requests, x.spend_inr.toFixed(4), bar(x.spend_inr, top), x.tokens, fmt(x.p95_ms), pct(x.error_rate)]));
       table($("providers"), ["Provider", "Requests", "p50 ms", "p95 ms", "Error rate"],
         s.by_provider.map((x) => [x.provider, x.requests, fmt(x.p50_ms), fmt(x.p95_ms), pct(x.error_rate)]));
       table($("traces"), ["Time", "Team", "Status", "Provider", "Fallback", "Cache", "Tokens", "INR", "Latency ms", "Overhead ms"],

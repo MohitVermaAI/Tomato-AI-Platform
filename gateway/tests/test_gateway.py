@@ -1,6 +1,6 @@
 import os
 import tempfile
-os.environ.update(PROVIDER_ORDER="mock-a,mock-b", ENABLE_TEST_HOOKS="true", ADMIN_TOKEN="admin-secret", EVAL_CALL_INTERVAL="0",
+os.environ.update(PROVIDER_ORDER="mock-a,mock-b", ENABLE_TEST_HOOKS="true", ADMIN_TOKEN="admin-secret", MCP_TOKEN="mcp-secret", EVAL_CALL_INTERVAL="0",
                   DATABASE_URL=f"sqlite+aiosqlite:///{tempfile.mkdtemp()}/test.db")
 
 import itertools
@@ -420,3 +420,87 @@ def test_time_windows_use_indian_calendar_days():
     from app.db.metrics import window
     start, end, label = window("yesterday")
     assert end - start == 86400 and label["from"].endswith("+05:30") and label["from"].endswith("00:00+05:30")
+
+
+def make_team(client, **fields):
+    response = client.post("/api/admin/teams", json={"name": "Support bot", **fields}, headers=ADMIN)
+    assert response.status_code == 201, response.text
+    data = response.json()
+    return data["team_id"], {"Authorization": "Bearer " + data["api_key"]}
+
+
+def find(client, team_id):
+    return next(t for t in client.get("/api/admin/teams", headers=ADMIN).json()["teams"] if t["id"] == team_id)
+
+
+def test_control_plane_team_lifecycle(client):
+    team_id, auth = make_team(client, name="Support bot", rpm=50, blocked_topics=["politics", " "])
+    assert chat(client, auth).status_code == 200
+    team = find(client, team_id)
+    assert team["name"] == "Support bot" and team["rpm"] == 50 and team["blocked_topics"] == ["politics"]
+    assert team["tokens_used"] == 8 and len(team["keys"]) == 1
+
+    client.patch(f"/api/admin/teams/{team_id}", json={"budget_inr": 0}, headers=ADMIN)
+    assert chat(client, auth).json()["error"]["code"] == "budget_exceeded"  # applies to the very next request
+    client.patch(f"/api/admin/teams/{team_id}", json={"budget_inr": None}, headers=ADMIN)  # null removes the limit
+    assert chat(client, auth).status_code == 200
+
+    second = client.post(f"/api/admin/teams/{team_id}/keys", headers=ADMIN).json()["api_key"]
+    assert chat(client, {"Authorization": "Bearer " + second}).status_code == 200
+    first_key = find(client, team_id)["keys"][0]["key_id"]
+    assert client.delete(f"/api/admin/keys/{first_key}", headers=ADMIN).status_code == 200
+    assert chat(client, auth).status_code == 401  # a revoked key stops working at once
+    assert chat(client, {"Authorization": "Bearer " + second}).status_code == 200
+
+
+def test_control_plane_never_returns_keys_or_hashes(client):
+    team_id, auth = make_team(client, name="Secret keeper")
+    listing = client.get("/api/admin/teams", headers=ADMIN).text
+    assert auth["Authorization"].removeprefix("Bearer ") not in listing and "key_hash" not in listing
+
+
+def test_control_plane_validation_and_auth(client):
+    assert client.get("/api/admin/teams").status_code == 401
+    assert client.post("/api/admin/teams", json={"name": "x"}).status_code == 401
+    assert client.post("/api/admin/teams", json={"name": "x", "rpm": 0}, headers=ADMIN).status_code == 422
+    team_id, _ = make_team(client, name="Valid")
+    assert client.patch(f"/api/admin/teams/{team_id}", json={"name": None}, headers=ADMIN).status_code == 400
+    assert client.patch("/api/admin/teams/99999", json={"rpm": 5}, headers=ADMIN).status_code == 404
+    assert client.delete("/api/admin/keys/doesnotexist", headers=ADMIN).status_code == 404
+    assert client.get("/admin").status_code == 200
+
+
+def test_old_databases_get_the_new_columns():
+    from sqlalchemy import create_engine, inspect, text
+    engine = create_engine("sqlite://")
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE teams (id INTEGER PRIMARY KEY, policy VARCHAR, rpm INTEGER, budget_inr FLOAT, "
+                          "token_budget INTEGER, blocked_topics JSON)"))
+        conn.execute(text("CREATE TABLE api_keys (key_hash VARCHAR PRIMARY KEY, team_id INTEGER)"))
+        conn.execute(text("INSERT INTO api_keys VALUES ('abc', 1)"))
+        store.add_missing_columns(conn)
+        store.add_missing_columns(conn)  # running it twice is harmless
+        columns = {c["name"] for c in inspect(conn).get_columns("api_keys")} | {c["name"] for c in inspect(conn).get_columns("teams")}
+        assert {"prefix", "created", "revoked", "name"} <= columns
+        assert not conn.execute(text("SELECT revoked FROM api_keys")).scalar()  # old keys stay valid
+
+
+def test_mcp_has_its_own_read_only_token(client):
+    mcp_headers = {**MCP_HEADERS, "Authorization": "Bearer mcp-secret"}
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
+    assert client.post("/mcp", json=body, headers=mcp_headers).status_code == 200
+    assert client.post("/mcp", json=body, headers=MCP_HEADERS).status_code == 200  # the admin token also works
+    assert client.get("/api/admin/teams", headers={"Authorization": "Bearer mcp-secret"}).status_code == 401
+    assert client.get("/api/admin/summary", headers={"Authorization": "Bearer mcp-secret"}).status_code == 401
+
+
+def test_team_names_reach_the_dashboard_and_mcp(client):
+    import time
+    team_id, auth = make_team(client, name="Named spender")
+    for number in range(2):
+        chat(client, auth, messages=say(f"named spender {number}"))
+    time.sleep(1.5)
+    top = mcp_call(client, "tools/call", {"name": "top_spenders", "arguments": {"period": "today", "limit": 50}})["structuredContent"]
+    assert any(t["name"] == "Named spender" for t in top["teams"])
+    health = mcp_call(client, "tools/call", {"name": "provider_health", "arguments": {"period": "today"}})["structuredContent"]
+    assert all(p["provider"] != "cache" for p in health["providers"])

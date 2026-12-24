@@ -51,6 +51,7 @@ CACHE_EMBED_TIMEOUT = float(os.getenv("CACHE_EMBED_TIMEOUT", "1.5"))
 CACHE_TTL_SECONDS = int(os.getenv("CACHE_TTL_SECONDS", "3600"))
 
 MOCK_DELAY_MS = float(os.getenv("MOCK_DELAY_MS", "0"))  # makes the mock provider as slow as a real one
+MCP_TOKEN = os.getenv("MCP_TOKEN", "")  # read-only token that is only accepted on /mcp
 ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "")  # protects /api/admin/*; empty means disabled
 
 # Minimum seconds between two eval calls to the same provider (free tiers allow few requests per minute)
