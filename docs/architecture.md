@@ -17,6 +17,9 @@ Team apps / Refund agent
 
 The refund agent is a separate service. It never calls a provider directly.
 
+An MCP server (`/mcp`, same process, same admin token) exposes read-only questions about spend, usage, errors, provider health
+and live prompt versions. It reads the same trace tables as the dashboard, so it never sees prompts or answers.
+
 ## Where the hot path ends
 
 For one request, in order: look up the team (30 second memory cache), check the per-key rate limit, check blocked topics,

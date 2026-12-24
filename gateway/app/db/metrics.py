@@ -1,6 +1,7 @@
 """Dashboard numbers, computed from the trace table."""
 import math
 import time
+from datetime import datetime, timedelta, timezone
 from collections import defaultdict
 from sqlalchemy import select
 from .store import Session, Trace
@@ -27,10 +28,35 @@ def group(rows) -> dict:
     }
 
 
+IST = timezone(timedelta(hours=5, minutes=30))  # India has no daylight saving, so a fixed offset is enough
+PERIODS = ("today", "yesterday", "last_hour", "last_24h", "last_7d")
+
+
+def window(period: str) -> tuple[float, float, dict]:
+    """Returns (start, end, readable range) for a named period. Days are calendar days in Indian time."""
+    now = datetime.now(IST)
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    ranges = {
+        "today": (midnight, now), "yesterday": (midnight - timedelta(days=1), midnight),
+        "last_hour": (now - timedelta(hours=1), now), "last_24h": (now - timedelta(hours=24), now),
+        "last_7d": (now - timedelta(days=7), now),
+    }
+    if period not in ranges:
+        raise ValueError(f"Unknown period '{period}'. Use one of: {', '.join(PERIODS)}")
+    start, end = ranges[period]
+    return start.timestamp(), end.timestamp(), {"from": start.isoformat(timespec="minutes"), "to": end.isoformat(timespec="minutes")}
+
+
 async def summary(hours: float) -> dict:
-    since = time.time() - hours * 3600
+    return await summary_between(time.time() - hours * 3600, None, {"hours": hours})
+
+
+async def summary_between(since: float, until: float | None, label: dict) -> dict:
+    query = select(Trace).where(Trace.ts >= since)
+    if until is not None:
+        query = query.where(Trace.ts < until)
     async with Session() as session:
-        rows = (await session.scalars(select(Trace).where(Trace.ts >= since).limit(100000))).all()
+        rows = (await session.scalars(query.limit(100000))).all()
     by_team, by_provider = defaultdict(list), defaultdict(list)
     for r in rows:
         by_team[r.team_id].append(r)
@@ -44,11 +70,20 @@ async def summary(hours: float) -> dict:
         overhead_p95_ms=percentile([r.overhead_ms for r in rows if r.status == 200], 95),
     )
     return {
-        "hours": hours, **total,
+        **label, **total,
         "by_team": sorted(({"team_id": k, **group(v)} for k, v in by_team.items()),
                           key=lambda t: -t["spend_inr"]),
         "by_provider": [{"provider": k, **group(v)} for k, v in by_provider.items()],
     }
+
+
+async def errors_between(since: float, until: float, limit: int) -> list:
+    query = select(Trace).where(Trace.ts >= since, Trace.ts < until, Trace.status >= 400).order_by(Trace.ts.desc()).limit(limit)
+    async with Session() as session:
+        rows = (await session.scalars(query)).all()
+    return [{"time": datetime.fromtimestamp(r.ts, IST).isoformat(timespec="seconds"), "team_id": r.team_id,
+             "status": r.status, "error_code": r.error_code, "provider": r.provider, "latency_ms": round(r.latency_ms)}
+            for r in rows]
 
 
 async def recent(limit: int) -> list:

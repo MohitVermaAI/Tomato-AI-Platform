@@ -3,7 +3,9 @@
 An OpenAI-compatible LLM gateway for Tomato's product teams: routing, fallback, caching, guardrails,
 budgets, a prompt registry with evals, and tracing. A refund-resolution agent runs on top of it as proof.
 
-Live gateway: https://tomato-ai-platform-yf09.onrender.com  (dashboard: `/dashboard`)
+Live gateway: https://tomato-ai-platform-yf09.onrender.com  (dashboard: `/dashboard`, MCP server: `/mcp`)
+Live refund agent: https://tomato-refund-agent.onrender.com
+Both run on Render's free plan and sleep after 15 idle minutes, so the first request can take about a minute.
 
 ## What is in this repo
 
@@ -11,7 +13,7 @@ Live gateway: https://tomato-ai-platform-yf09.onrender.com  (dashboard: `/dashbo
 |---|---|
 | `gateway/` | The gateway (data plane) plus the admin API, dashboard, trace worker and eval runner, in one FastAPI service |
 | `refund-agent/` | Reference app. It calls LLMs only through the gateway, with tools on a mock orders database |
-| `scripts/` | `smoke_test.py`, `guardrail_test.py`, `prompt_eval_demo.py`, `load_test.py` |
+| `scripts/` | `live_check.py` and `sdk_check.py` (end-to-end checks of a running gateway), `load_test.py`, `prompt_eval_demo.py`, `mcp_demo.py`, `smoke_test.py`, `guardrail_test.py` |
 | `docs/architecture.md` | How it works, design decisions, limits, what breaks first |
 
 ## Requirements covered
@@ -28,7 +30,9 @@ Live gateway: https://tomato-ai-platform-yf09.onrender.com  (dashboard: `/dashbo
 | M8 Refund agent through the gateway | Done | `refund-agent/` |
 | G1 Admin UI | Partly: read-only dashboard, no UI for teams, keys or budgets | |
 | G2 Load test | Done, numbers below | `scripts/load_test.py` |
-| G3 Shadow traffic, Bonus | Not done | |
+| G3 Shadow traffic | Not done | |
+| Bonus: MCP server over the platform | Done | `gateway/app/mcp_server.py` |
+| Bonus: A/B routing, Hindi PII | Not done | |
 
 ## Run it locally
 
@@ -37,7 +41,7 @@ cd gateway
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 cp ../.env.example ../.env          # then fill in the keys and ADMIN_TOKEN
-.venv/bin/python -m pytest          # 23 tests, no API keys needed
+.venv/bin/python -m pytest          # 35 tests, no API keys needed
 .venv/bin/python -m uvicorn app.main:app --env-file ../.env
 ```
 
@@ -49,13 +53,27 @@ Deployment used for the live link: Render (Docker, root directory `gateway`) wit
 | Endpoint | Auth | Purpose |
 |---|---|---|
 | `POST /v1/chat/completions` | team key | OpenAI-compatible, `stream` and `tools` supported. Header `X-Tomato-Chaos: fail-provider=<name>` treats a provider as failing for that request |
+| `GET /v1/models` | team key | Model names a client may use. Unknown names are routed by policy |
 | `GET /v1/usage` | team key | Tokens, rupees spent, cache hit rate |
+| `POST /mcp` | `ADMIN_TOKEN` | MCP server (streamable HTTP), see below |
 | `POST /v1/prompts/{name}/render` | team key | The live version of a prompt, with variables filled in |
 | `POST /api/eval/team`, `GET /api/eval/providers` | none, only if `ENABLE_TEST_HOOKS=true` | Hooks for the automated tests |
 | `GET /dashboard`, `GET /api/admin/summary`, `GET /api/admin/traces` | `ADMIN_TOKEN` | Dashboard data |
 | `/api/admin/prompts`, `/promote`, `/datasets`, `/evals` | `ADMIN_TOKEN` | Prompt registry and eval runs |
 
 Any model name the gateway does not know (for example `"auto"`) is routed by the team's policy.
+
+## MCP server
+
+An AI assistant can ask the platform questions such as "which team spent the most yesterday?". Tools (all read-only,
+numbers only, never prompts or answers): `top_spenders`, `team_usage`, `platform_summary`, `provider_health`
+(includes circuit breaker state), `recent_errors`, `live_prompts`. Periods are `today`, `yesterday`, `last_hour`,
+`last_24h`, `last_7d`; days are calendar days in Indian time.
+
+Connect any MCP client that supports streamable HTTP to `https://<gateway>/mcp` with the header
+`Authorization: Bearer <ADMIN_TOKEN>`. To try it from a terminal:
+
+    ADMIN_TOKEN=... BASE=https://<gateway> python3 scripts/mcp_demo.py
 
 ## Measured results
 

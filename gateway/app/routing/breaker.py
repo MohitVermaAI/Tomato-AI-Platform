@@ -17,6 +17,11 @@ class CircuitBreaker:
         self.probing = True  # half-open: let one test request through
         return True
 
+    def state(self) -> str:
+        if self.opened_at is None:
+            return "closed"
+        return "half-open" if self.probing or time.monotonic() - self.opened_at >= self.cooldown else "open"
+
     def success(self):
         self.failures, self.opened_at, self.probing = 0, None, False
 

@@ -373,3 +373,50 @@ def test_503_says_why_each_provider_was_not_used(client, monkeypatch):
     message = r.json()["error"]["message"]
     assert "mock-a: status 503" in message and "mock-b: skipped (chaos header)" in message
     breakers.clear()
+
+
+MCP_HEADERS = {**ADMIN, "Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+
+
+def mcp_call(client, method, params=None, request_id=1):
+    body = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params or {}}
+    response = client.post("/mcp", json=body, headers=MCP_HEADERS)
+    assert response.status_code == 200, response.text
+    return response.json()["result"]
+
+
+def test_mcp_needs_the_admin_token(client):
+    assert client.post("/mcp", json={}).status_code == 401
+    assert client.post("/mcp", json={}, headers={"Authorization": "Bearer wrong"}).status_code == 401
+
+
+def test_mcp_answers_questions_about_spend(client):
+    import time
+    first, second = new_team(client), new_team(client)
+    for number in range(3):
+        chat(client, first, messages=say(f"mcp spend question {number}"))
+    chat(client, second, messages=say("mcp spend single question"))
+    time.sleep(1.5)  # traces are written in the background
+    assert mcp_call(client, "initialize", {"protocolVersion": "2025-03-26", "capabilities": {},
+                    "clientInfo": {"name": "test", "version": "1"}})["serverInfo"]["name"] == "Tomato AI Platform"
+    names = [t["name"] for t in mcp_call(client, "tools/list")["tools"]]
+    assert {"top_spenders", "team_usage", "platform_summary", "provider_health", "recent_errors", "live_prompts"} <= set(names)
+    result = mcp_call(client, "tools/call", {"name": "top_spenders", "arguments": {"period": "today", "limit": 2}})
+    data = result["structuredContent"]
+    assert not result.get("isError") and len(data["teams"]) == 2
+    assert data["teams"][0]["spend_inr"] >= data["teams"][1]["spend_inr"]  # highest spender first
+    yesterday = mcp_call(client, "tools/call", {"name": "top_spenders", "arguments": {}})["structuredContent"]
+    assert yesterday["period"] == "yesterday" and yesterday["teams"] == []  # nothing happened yesterday
+    health = mcp_call(client, "tools/call", {"name": "provider_health", "arguments": {"period": "today"}})["structuredContent"]
+    assert health["providers"] and "circuit_breaker" in health["providers"][0]
+
+
+def test_mcp_bad_period_is_an_error_not_a_crash(client):
+    result = mcp_call(client, "tools/call", {"name": "top_spenders", "arguments": {"period": "next_year"}})
+    assert result["isError"]
+
+
+def test_time_windows_use_indian_calendar_days():
+    from app.db.metrics import window
+    start, end, label = window("yesterday")
+    assert end - start == 86400 and label["from"].endswith("+05:30") and label["from"].endswith("00:00+05:30")

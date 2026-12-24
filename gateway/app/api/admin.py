@@ -10,9 +10,12 @@ from ..db import metrics
 router = APIRouter()
 
 
-def authorized(request: Request) -> bool:
-    given = request.headers.get("authorization", "").removeprefix("Bearer ")
+def token_ok(given: str) -> bool:
     return bool(config.ADMIN_TOKEN) and secrets.compare_digest(given.encode(), config.ADMIN_TOKEN.encode())
+
+
+def authorized(request: Request) -> bool:
+    return token_ok(request.headers.get("authorization", "").removeprefix("Bearer "))
 
 
 @router.get("/dashboard", include_in_schema=False)

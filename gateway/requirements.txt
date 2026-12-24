@@ -7,3 +7,4 @@ aiosqlite>=0.19
 asyncpg>=0.29
 jsonschema>=4
 numpy>=1.26
+mcp>=1.12,<2
