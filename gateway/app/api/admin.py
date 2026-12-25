@@ -28,6 +28,14 @@ async def dashboard():
     return FileResponse(Path(__file__).parent.parent / "dashboard" / "index.html")
 
 
+@router.get("/ui/{name}", include_in_schema=False)
+async def ui_asset(name: str):
+    """Shared stylesheet and theme script of the dashboard and admin pages."""
+    if name not in ("ui.css", "ui.js"):
+        return error(404, "Not found", "not_found")
+    return FileResponse(Path(__file__).parent.parent / "dashboard" / name)
+
+
 @router.get("/admin", include_in_schema=False)
 async def admin_page():
     return FileResponse(Path(__file__).parent.parent / "dashboard" / "admin.html")

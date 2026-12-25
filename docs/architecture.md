@@ -22,8 +22,9 @@ and live prompt versions. It reads the same trace tables as the dashboard, so it
 
 ## Where the hot path ends
 
-For one request, in order: look up the team (30 second memory cache), check the per-key rate limit, check blocked topics,
-redact PII, order the providers by policy, reserve budget (memory), look in the cache, call the provider
+For one request, in order: look up the team (30 second memory cache), check the per-key rate limit, check blocked topics by
+keyword, redact PII, order the providers by policy, check blocked topics with a small model call (only for teams that use topics),
+reserve budget (memory), look in the cache, call the provider
 (with retries and fallback), send the answer, settle usage (memory), put a trace on a queue.
 The hot path ends when the answer is sent and `queue.put_nowait()` returns. Nothing after that waits for a database.
 Background tasks write traces in batches (every 0.5 s) and usage deltas (every 1 s). If the trace queue is full
@@ -35,7 +36,7 @@ Each team has a policy: `cheapest` (lowest listed price), `fastest` (lowest rece
 (a score in config). A model name equal to a policy name overrides the team policy for that request. A model name of a known
 provider is tried first. Anything else, such as `auto`, follows the policy.
 
-For each provider the gateway tries up to 2 attempts with backoff (0.2 s then 0.4 s, plus jitter) on 5xx, timeouts and network errors.
+For each provider the gateway makes up to 2 attempts, with a 0.2 s pause plus up to 0.1 s of random jitter between them, on 5xx, timeouts and network errors.
 429 and auth errors skip straight to the next provider. A failure of a whole provider counts once towards its breaker:
 
 - closed: requests flow. 3 failures in a row open it.

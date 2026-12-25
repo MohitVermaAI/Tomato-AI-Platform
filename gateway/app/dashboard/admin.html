@@ -4,33 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tomato AI Gateway Admin</title>
-<style>
-  :root { --bg:#f7f7f5; --card:#fff; --text:#1c1c1a; --muted:#6b6b66; --line:#e3e3de; --accent:#d9381e; }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg:#151514; --card:#1f1f1d; --text:#ecece8; --muted:#9a9a93; --line:#33332f; --accent:#ff6a4d; }
-  }
-  * { box-sizing: border-box; }
-  body { margin:0; padding:24px; background:var(--bg); color:var(--text); font:14px/1.5 system-ui, sans-serif; }
-  h1 { font-size:20px; margin:0 0 4px; } h2 { font-size:15px; margin:0 0 10px; }
-  a { color:var(--accent); }
-  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; margin:16px 0; overflow-x:auto; }
-  label { display:block; font-size:12px; color:var(--muted); margin-bottom:2px; }
-  input, select, button, textarea { font:inherit; color:var(--text); background:var(--card); border:1px solid var(--line); border-radius:6px; padding:6px 10px; }
-  button.primary { background:var(--accent); color:#fff; border:0; cursor:pointer; }
-  button.small { padding:2px 8px; cursor:pointer; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; align-items:end; }
-  table { width:100%; border-collapse:collapse; white-space:nowrap; }
-  th, td { text-align:left; padding:6px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
-  th { color:var(--muted); font-weight:500; }
-  .muted { color:var(--muted); } .revoked { text-decoration:line-through; color:var(--muted); }
-  #status { color:var(--muted); font-size:12px; margin-left:8px; }
-  dialog { background:var(--card); color:var(--text); border:1px solid var(--line); border-radius:10px; padding:18px; max-width:520px; width:90%; }
-  dialog code { display:block; padding:10px; background:var(--bg); border-radius:6px; word-break:break-all; margin:10px 0; }
-</style>
+<script src="/ui/ui.js"></script>
+<link rel="stylesheet" href="/ui/ui.css">
 </head>
 <body>
-<h1>Admin</h1>
-<div><a href="/dashboard">Dashboard</a> <span id="status"></span> <button class="small" id="logout">Change token</button></div>
+<header class="topbar">
+  <a class="brand" href="/dashboard"><b>🍅</b> Tomato AI Gateway</a>
+  <nav class="nav"><a href="/dashboard">Dashboard</a><a class="active" href="/admin">Admin</a></nav>
+  <span class="spacer"></span><span id="status"></span>
+  <button id="logout">Change token</button>
+  <button class="iconbtn" onclick="toggleTheme()" title="Switch light or dark">🌓</button>
+</header>
+<main class="wrap">
 
 <section>
   <h2>New team</h2>
@@ -40,6 +25,7 @@
 
 <section>
   <h2>Teams</h2>
+  <p><input id="q" placeholder="Search teams…" style="width:260px"></p>
   <table id="teams"></table>
 </section>
 
@@ -55,6 +41,7 @@
   <p><button class="primary" id="save">Save</button> <button id="close-edit">Cancel</button></p>
 </dialog>
 
+</main>
 <script>
   const $ = (id) => document.getElementById(id);
   const FIELDS = [
@@ -91,7 +78,7 @@
       } else { input = document.createElement("input"); input.type = type; if (type === "number") input.step = "any"; }
       input.id = prefix + key;
       const v = values ? values[key] : null;
-      input.value = key === "blocked_topics" ? (v || []).join(", ") : (v === null || v === undefined ? "" : v);
+      input.value = key === "blocked_topics" ? (v || []).join(", ") : key === "policy" ? (v || "cheapest") : (v === null || v === undefined ? "" : v);
       wrap.append(l, input); container.appendChild(wrap);
     }
   }
@@ -122,7 +109,15 @@
       for (const team of teams) {
         const row = t.insertRow();
         [team.id, team.name || "(no name)", team.policy, team.rpm ?? "-", team.budget_inr ?? "-", team.spend_inr, team.tokens_used,
-         team.blocked_topics.join(", ") || "-"].forEach((v) => { row.insertCell().textContent = v; });
+         team.blocked_topics.join(", ") || "-"].forEach((v, i) => {
+          const cell = row.insertCell();
+          if (i === 2) cell.appendChild(Object.assign(document.createElement("span"), { className: "chip", textContent: v })); else cell.textContent = v;
+        });
+        if (team.budget_inr) {  // show how much of the budget is used
+          const used = Math.min(100, (team.spend_inr / team.budget_inr) * 100), cell = row.cells[4], meter = document.createElement("div");
+          const fill = document.createElement("i"); fill.style.width = used + "%"; if (used > 80) fill.className = "hot";
+          meter.className = "meter"; meter.appendChild(fill); cell.textContent = team.budget_inr + " "; cell.appendChild(meter);
+        }
         const keys = row.insertCell();
         for (const k of team.keys) {
           const line = document.createElement("div");
@@ -141,9 +136,15 @@
           try { showKey((await api("POST", "/api/admin/teams/" + team.id + "/keys")).api_key); load(); } catch (e) { say(e.message); }
         }));
       }
-      say("Updated " + new Date().toLocaleTimeString());
+      filter(); say("Updated " + new Date().toLocaleTimeString());
     } catch (e) { say(e.message); }
   }
+
+  function filter() {
+    const q = $("q").value.toLowerCase();
+    for (const r of $("teams").rows) if (r.rowIndex) r.hidden = !r.textContent.toLowerCase().includes(q);
+  }
+  $("q").addEventListener("input", filter);
 
   let editing = null;
   function openEdit(team) {

@@ -87,3 +87,11 @@ def test_reset_restores_the_demo_orders():
     assert orders.orders["TOM-1001"]["refund"] is not None
     assert TestClient(app).post("/reset").json() == {"status": "reset"}
     assert orders.orders["TOM-1001"]["refund"] is None and orders.orders["TOM-1008"]["refund"] is not None
+
+
+def test_page_and_assets_are_served():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    client = TestClient(app)
+    assert "Tomato Refund Agent" in client.get("/").text and client.get("/ui/ui.css").status_code == 200
+    assert client.get("/ui/main.py").status_code == 404

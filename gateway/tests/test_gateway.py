@@ -504,3 +504,12 @@ def test_team_names_reach_the_dashboard_and_mcp(client):
     assert any(t["name"] == "Named spender" for t in top["teams"])
     health = mcp_call(client, "tools/call", {"name": "provider_health", "arguments": {"period": "today"}})["structuredContent"]
     assert all(p["provider"] != "cache" for p in health["providers"])
+
+
+def test_ui_assets_are_served(client):
+    css = client.get("/ui/ui.css")
+    assert css.status_code == 200 and "text/css" in css.headers["content-type"] and "light-dark(" in css.text
+    assert client.get("/ui/ui.js").status_code == 200
+    assert client.get("/ui/secrets.txt").status_code == 404
+    for page in ("/dashboard", "/admin"):
+        assert "/ui/ui.css" in client.get(page).text
