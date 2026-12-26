@@ -1,8 +1,9 @@
 """Dashboard API. Protected by ADMIN_TOKEN."""
 import secrets
+import html
 from pathlib import Path
 from fastapi import APIRouter, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from ..core import config
 from ..core.errors import error
 from ..db import metrics
@@ -14,13 +15,33 @@ def token_ok(given: str) -> bool:
     return bool(config.ADMIN_TOKEN) and secrets.compare_digest(given.encode(), config.ADMIN_TOKEN.encode())
 
 
+def viewer_ok(given: str) -> bool:
+    return bool(config.VIEWER_TOKEN) and secrets.compare_digest(given.encode(), config.VIEWER_TOKEN.encode())
+
+
 def mcp_token_ok(given: str) -> bool:
-    """/mcp accepts its own read-only token as well as the admin token."""
-    return token_ok(given) or (bool(config.MCP_TOKEN) and secrets.compare_digest(given.encode(), config.MCP_TOKEN.encode()))
+    """/mcp is read-only, so the viewer token and its own MCP token work as well as the admin token."""
+    return token_ok(given) or viewer_ok(given) or (bool(config.MCP_TOKEN) and secrets.compare_digest(given.encode(), config.MCP_TOKEN.encode()))
 
 
 def authorized(request: Request) -> bool:
-    return token_ok(request.headers.get("authorization", "").removeprefix("Bearer "))
+    """The admin token may do everything. The viewer token may only read (GET)."""
+    given = request.headers.get("authorization", "").removeprefix("Bearer ")
+    return token_ok(given) or (request.method == "GET" and viewer_ok(given))
+
+
+def deny(request: Request):
+    """A viewer who tries to change something is told so, instead of being told the token is wrong."""
+    given = request.headers.get("authorization", "").removeprefix("Bearer ")
+    if viewer_ok(given):
+        return error(403, "This login is read-only", "permission_error")
+    return error(401, "Invalid admin token", "authentication_error")
+
+
+@router.get("/", include_in_schema=False)
+async def home():
+    page = (Path(__file__).parent.parent / "dashboard" / "home.html").read_text()
+    return HTMLResponse(page.replace("__AGENT__", html.escape(config.AGENT_URL)))
 
 
 @router.get("/dashboard", include_in_schema=False)

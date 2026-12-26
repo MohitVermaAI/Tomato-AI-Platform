@@ -60,7 +60,7 @@ print("\nLive deployments (the first request can take a minute)")
 status, body = fetch(GATEWAY + "/health")
 providers = json.loads(body).get("providers", []) if status == 200 else []
 check("gateway health, two providers", status == 200 and len(providers) >= 2, f"{providers}")
-for path in ("/dashboard", "/admin", "/docs", "/ui/ui.css"):
+for path in ("/", "/dashboard", "/admin", "/docs", "/ui/ui.css"):
     check(f"gateway {path} opens", fetch(GATEWAY + path)[0] == 200)
 check("/v1/models refuses a request without a key", fetch(GATEWAY + "/v1/models")[0] == 401)
 check("/mcp refuses a request without a token", fetch(GATEWAY + "/mcp", "POST")[0] == 401)
@@ -71,6 +71,12 @@ check("refund agent page opens", "Tomato Refund Agent" in fetch(AGENT + "/")[1])
 print("\nDocs")
 readme = open("README.md", encoding="utf-8").read() if os.path.exists("README.md") else ""
 check("README names both live links", GATEWAY in readme and AGENT in readme)
+check("README has test logins and an AI usage log", "## Test logins" in readme and "## AI usage log" in readme)
+check("README test login has a real token, not the placeholder", "REPLACE_WITH" not in readme)
+architecture = open("ARCHITECTURE.md", encoding="utf-8").read() if os.path.exists("ARCHITECTURE.md") else ""
+check("ARCHITECTURE.md has a diagram, a data model and trade-offs",
+      "```mermaid" in architecture and "## Data model" in architecture and "## Trade-offs" in architecture)
+check(".env.example exists", os.path.exists(".env.example"))
 
 print(f"\n{results.count(True)} passed, {results.count(False)} failed")
 sys.exit(1 if False in results else 0)

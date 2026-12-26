@@ -14,7 +14,7 @@ Both run on Render's free plan and sleep after 15 idle minutes, so the first req
 | `gateway/` | The gateway (data plane) plus the admin API, dashboard, trace worker and eval runner, in one FastAPI service |
 | `refund-agent/` | Reference app. It calls LLMs only through the gateway, with tools on a mock orders database |
 | `scripts/` | `preflight.py` (checks before submitting), `live_check.py` and `sdk_check.py` (end-to-end checks of a running gateway), `load_test.py`, `prompt_eval_demo.py`, `mcp_demo.py`, `smoke_test.py`, `guardrail_test.py` |
-| `docs/architecture.md` | How it works, design decisions, limits, what breaks first |
+| `ARCHITECTURE.md` | Diagram, data model, how it works, trade-offs, what breaks first |
 
 ## Requirements covered
 
@@ -105,3 +105,27 @@ Ten cases is a small sample.
 - The cache vector store is in memory, not pgvector or Qdrant. The similarity threshold was chosen from one measured pair, not tuned on a dataset.
 - Prices in `gateway/app/core/config.py` are estimates and USD to INR is a fixed setting.
 - The control plane, trace worker and eval runner run inside the gateway process, not as separate services.
+
+## Test logins
+
+| What | How to get in |
+|---|---|
+| Live gateway | https://tomato-ai-platform-yf09.onrender.com (landing page with a quick start) |
+| Dashboard and admin page | Open `/dashboard` or `/admin` and enter the read-only token `ukrID9J8IMzLoSRHTlBBSNAS21753KfZ`. It can read everything and change nothing |
+| An API key to call the gateway | No login needed. `POST /api/eval/team` creates a team and returns its `api_key` (the test hook the brief asks for) |
+| MCP server | `/mcp` with the same read-only token as `Authorization: Bearer ...` |
+| Refund agent | https://tomato-refund-agent.onrender.com, no login. Use orders TOM-1001 to TOM-1008, and *Reset demo data* to repeat a demo |
+
+The admin token (which can create teams, revoke keys and change budgets) is not shared.
+
+## AI usage log
+
+This project was built with an AI assistant (Claude, in a chat). How I used it:
+
+- **Planning.** I gave it the brief. We agreed on the architecture and an order of work: gateway, limits, guardrails, cache, traces, prompt registry and evals, refund agent, control plane, MCP server.
+- **Code, tests and docs.** The assistant wrote most of the code, the tests and the documentation, one step at a time. I ran every step on my machine, pasted the real output back, and decided what to do next.
+- **Real services.** I created the accounts (Groq, Gemini, Neon, Render, UptimeRobot), set the keys, deployed, and ran the live checks and load test myself.
+- **What real runs found.** Several problems only appeared with real providers and were fixed after measuring: Gemini rejecting tool calls made by another provider, free-tier rate limits making an eval look worse than it was, slow embedding calls, and access logging slowing the gateway.
+- **Product choices I asked for.** The control plane and admin page, the separate read-only tokens, the loading skeletons and busy buttons, and the light and dark themes.
+
+Limits I know about are listed in "Known limits" above and in `ARCHITECTURE.md`.

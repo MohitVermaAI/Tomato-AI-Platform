@@ -109,8 +109,8 @@
       ["ID", "Name", "Policy", "RPM", "Budget INR", "Spent INR", "Tokens used", "Blocked topics", "Keys", ""].forEach((h) => {
         const th = document.createElement("th"); th.textContent = h; head.appendChild(th); });
       for (const team of teams) {
-        const row = t.insertRow();
-        [team.id, team.name || "(no name)", team.policy, team.rpm ?? "-", team.budget_inr ?? "-", team.spend_inr, team.tokens_used,
+        const row = t.insertRow(); if (!team.name) row.dataset.unnamed = "1";
+        [team.id, team.name || "Team " + team.id, team.policy, team.rpm ?? "-", team.budget_inr ?? "-", team.spend_inr, team.tokens_used,
          team.blocked_topics.join(", ") || "-"].forEach((v, i) => {
           const cell = row.insertCell();
           if (i === 2) cell.appendChild(Object.assign(document.createElement("span"), { className: "chip", textContent: v })); else cell.textContent = v;
@@ -145,7 +145,7 @@
   function filter() {
     const q = $("q").value.toLowerCase();
     const namedOnly = $("named").checked;
-    for (const r of $("teams").rows) if (r.rowIndex) r.hidden = !r.textContent.toLowerCase().includes(q) || (namedOnly && r.cells[1].textContent === "(no name)");
+    for (const r of $("teams").rows) if (r.rowIndex) r.hidden = !r.textContent.toLowerCase().includes(q) || (namedOnly && r.dataset.unnamed);
   }
   $("q").addEventListener("input", filter);
   $("named").addEventListener("change", filter);

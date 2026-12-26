@@ -6,7 +6,7 @@ from ..core.errors import error
 from ..db import registry, store
 from ..evals import runner
 from ..prompts.render import render
-from .admin import authorized
+from .admin import authorized, deny
 from .chat import bearer
 
 router = APIRouter()
@@ -40,28 +40,28 @@ class RenderIn(BaseModel):
     version: int | None = None
 
 
-def denied():
-    return error(401, "Invalid admin token", "authentication_error")
+def denied(request: Request):
+    return deny(request)
 
 
 @router.post("/api/admin/prompts")
 async def add_version(request: Request, data: PromptIn):
     if not authorized(request):
-        return denied()
+        return denied(request)
     return await registry.create_version(data.name, data.template)
 
 
 @router.get("/api/admin/prompts")
 async def prompts(request: Request):
     if not authorized(request):
-        return denied()
+        return denied(request)
     return {"prompts": await registry.list_prompts()}
 
 
 @router.post("/api/admin/prompts/{name}/promote")
 async def promote(request: Request, name: str, data: PromoteIn):
     if not authorized(request):
-        return denied()
+        return denied(request)
     if not await registry.promote(name, data.version):
         return error(404, "Prompt or version not found", "not_found")
     return {"name": name, "active_version": data.version}
@@ -70,7 +70,7 @@ async def promote(request: Request, name: str, data: PromoteIn):
 @router.post("/api/admin/datasets")
 async def add_dataset(request: Request, data: DatasetIn):
     if not authorized(request):
-        return denied()
+        return denied(request)
     for case in data.cases:
         if not isinstance(case.get("vars"), dict) or not isinstance(case.get("expected"), str):
             return error(400, 'Each case needs "vars" (an object) and "expected" (a string)', "invalid_request_error")
@@ -81,7 +81,7 @@ async def add_dataset(request: Request, data: DatasetIn):
 @router.post("/api/admin/evals")
 async def start_eval(request: Request, data: EvalIn):
     if not authorized(request):
-        return denied()
+        return denied(request)
     dataset = await registry.get_dataset(data.dataset)
     if dataset is None:
         return error(404, "Dataset not found", "not_found")
@@ -108,7 +108,7 @@ async def start_eval(request: Request, data: EvalIn):
 @router.get("/api/admin/evals/{run_id}")
 async def eval_result(request: Request, run_id: int):
     if not authorized(request):
-        return denied()
+        return denied(request)
     run = await registry.get_run(run_id)
     if run is None:
         return error(404, "Run not found", "not_found")

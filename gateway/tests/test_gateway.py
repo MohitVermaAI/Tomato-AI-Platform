@@ -1,6 +1,6 @@
 import os
 import tempfile
-os.environ.update(PROVIDER_ORDER="mock-a,mock-b", ENABLE_TEST_HOOKS="true", ADMIN_TOKEN="admin-secret", MCP_TOKEN="mcp-secret", EVAL_CALL_INTERVAL="0",
+os.environ.update(PROVIDER_ORDER="mock-a,mock-b", ENABLE_TEST_HOOKS="true", ADMIN_TOKEN="admin-secret", MCP_TOKEN="mcp-secret", VIEWER_TOKEN="viewer-secret", EVAL_CALL_INTERVAL="0",
                   DATABASE_URL=f"sqlite+aiosqlite:///{tempfile.mkdtemp()}/test.db")
 
 import itertools
@@ -524,3 +524,23 @@ def test_timeseries_adds_up_and_needs_the_token(client):
     data = client.get("/api/admin/timeseries?hours=1", headers=ADMIN).json()
     assert len(data["buckets"]) == 24 and sum(b["requests"] for b in data["buckets"]) >= 2
     assert client.get("/api/admin/timeseries").status_code == 401
+
+
+def test_landing_page_opens_without_a_login(client):
+    page = client.get("/")
+    assert page.status_code == 200 and "Tomato AI Platform" in page.text and "tomato-refund-agent" in page.text
+
+
+def test_viewer_login_can_read_but_not_change(client):
+    viewer = {"Authorization": "Bearer viewer-secret"}
+    assert client.get("/api/admin/summary", headers=viewer).status_code == 200
+    assert client.get("/api/admin/teams", headers=viewer).status_code == 200
+    assert client.get("/api/admin/timeseries", headers=viewer).status_code == 200
+    changed = client.post("/api/admin/teams", json={"name": "Sneaky"}, headers=viewer)
+    assert changed.status_code == 403 and "read-only" in changed.json()["error"]["message"]
+    assert client.patch("/api/admin/teams/1", json={"rpm": 1}, headers=viewer).status_code == 403
+    assert client.delete("/api/admin/keys/abc", headers=viewer).status_code == 403
+    assert client.post("/api/admin/prompts", json={"name": "x", "template": "y"}, headers=viewer).status_code == 403
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
+    assert client.post("/mcp", json=body, headers={**MCP_HEADERS, **viewer}).status_code == 200
+    assert client.get("/api/admin/teams", headers={"Authorization": "Bearer wrong"}).status_code == 401

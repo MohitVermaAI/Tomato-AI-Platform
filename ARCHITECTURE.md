@@ -1,24 +1,43 @@
 # Architecture
 
-## Services
+## Overview and diagram
 
+One FastAPI process is the gateway. The same process also holds the control plane (teams, keys, limits), the dashboard,
+the MCP server and the background workers. The refund agent is a separate service that only uses the gateway's public API.
+
+```mermaid
+flowchart LR
+  Apps["Team apps"] -->|team API key| Hot
+  Agent["Refund agent (separate service)"] -->|team API key| Hot
+  Assistant["AI assistant"] -->|MCP, read-only token| Control
+  subgraph Gateway["Gateway process (FastAPI)"]
+    Hot["Hot path: auth, limits, guardrails, cache, routing"]
+    Control["Control plane, dashboard, MCP server"]
+    Work["Background: trace writer, usage writer, eval runner"]
+  end
+  Hot -->|retry, fallback, breaker| Groq["Groq"]
+  Hot -->|retry, fallback, breaker| Gemini["Gemini"]
+  Hot -.->|embeddings for the cache| Gemini
+  Hot -->|queue, never waits| Work
+  Work --> DB[("Postgres on Neon, SQLite on a laptop")]
+  Control --> DB
 ```
-Team apps / Refund agent
-        | team API key
-        v
-  GATEWAY (FastAPI, one process)  ----->  Groq, Gemini  (and the embedding API for the cache)
-   |  hot path: auth, limits, guardrails, cache, routing
-   |  background: trace worker, usage writer, eval runner
-   v
-  Postgres (Neon) or SQLite: teams, keys, usage, traces, prompts, datasets, eval runs
-        ^
-  Admin API and dashboard (same process, protected by ADMIN_TOKEN)
-```
 
-The refund agent is a separate service. It never calls a provider directly.
+## Data model
 
-An MCP server (`/mcp`, same process, same admin token) exposes read-only questions about spend, usage, errors, provider health
-and live prompt versions. It reads the same trace tables as the dashboard, so it never sees prompts or answers.
+| Table | Columns | Notes |
+|---|---|---|
+| `teams` | id, name, policy, rpm, budget_inr, token_budget, blocked_topics | One row per team. Null means no limit |
+| `api_keys` | key_hash (primary key), team_id, prefix, created, revoked | Only the SHA-256 hash is stored, never the key. `prefix` is the first 7 characters, for recognising a key in a list |
+| `usage` | team_id (primary key), tokens, cost_inr | Running totals per team. Kept in memory and written back once per second |
+| `traces` | id, ts, team_id, policy, model, provider, status, error_code, stream, cache_hit, fallback, tokens, cost_inr, latency_ms, overhead_ms | Metadata only. No prompts or answers. Indexed by `ts` |
+| `prompts` | name (primary key), active_version | Promoting a prompt only changes `active_version` |
+| `prompt_versions` | id, prompt_name, version, template, variables, created | Unique on (prompt_name, version). Identical text does not create a new version |
+| `eval_datasets` | name (primary key), match, cases | `cases` is a list of `{vars, expected}`. `match` is `exact` or `contains` |
+| `eval_runs` | id, status, prompt_name, dataset, versions, models, created, finished, results, error | Runs that were going when the server stopped are marked failed at startup |
+
+State that lives only in memory, and is lost on restart: the 30 second team cache, request counts for rate limits, usage totals
+not yet written, circuit breakers, moving average latency per provider, the semantic cache, remembered topic verdicts, the trace queue.
 
 ## Where the hot path ends
 
@@ -90,3 +109,16 @@ The control plane, trace worker and eval runner are modules in the gateway proce
 single-service deployment. The trace queue is in memory, not Redis Streams or Kafka. The vector store is in memory.
 Teams and keys are managed through the admin API and the `/admin` page, which live in the gateway process too.
 Rate limits and budgets are enforced in memory, so a change made in the admin UI applies to the next request on that instance only.
+
+## Trade-offs
+
+| Decision | Chosen | Given up |
+|---|---|---|
+| Where limits, usage, breakers and cache live | In process memory | Running more than one instance, and about a second of usage after a crash. Redis is the next step |
+| Trace queue | In memory, drops when full | Traces in a crash. Never slows a request |
+| Blocked topics | Keyword match, then a small model call | Latency and one extra provider call for teams that use topics. Fails open if providers are down |
+| Cache matching | Exact text, then embedding similarity of at least 0.95, same numbers and negation | More hits. A wrong answer is judged worse than a missed hit |
+| Tool call history between providers | Rewrite as text for Gemini, strip extra fields for Groq | Slightly different model behaviour right after a fallback |
+| Eval runner, control plane, workers | Inside the gateway process | The separate services the brief describes. Fits one free deployment |
+| Keys | SHA-256 of a long random key | Nothing. Slow hashes are for human passwords |
+| Deployment | Render free plan and Neon free database | Always-on guarantees. Services sleep when idle, so the first request can take a minute |

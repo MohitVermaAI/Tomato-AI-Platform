@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tomato AI Platform</title>
+<meta name="claude:search" content="Landing page of an internal LLM gateway for a food delivery company: OpenAI-compatible API with routing, fallback, caching, guardrails, budgets, prompt registry, evals and tracing.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🍅%3C/text%3E%3C/svg%3E">
+<script src="/ui/ui.js"></script>
+<link rel="stylesheet" href="/ui/ui.css">
+<style>
+  .hero { padding: 34px 4px 22px; } .hero h1 { font-size: 36px; line-height: 1.15; max-width: 760px; }
+  .hero p { color: var(--muted); font-size: 16px; max-width: 680px; margin: 12px 0 20px; }
+  .hero .row { display: flex; gap: 10px; flex-wrap: wrap; } .hero a.btn { padding: 9px 16px; border-radius: 10px; font-weight: 600; border: 1px solid var(--line); background: var(--card); color: var(--text); }
+  .hero a.primary { color: #fff; border: 0; background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
+  .features { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .features .card { align-items: flex-start; } .features b { font-size: 15px; } .features span { display: block; margin-top: 2px; }
+  pre { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 12px; overflow-x: auto; margin: 8px 0 0; font-size: 12.5px; }
+  .links { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; } .links a { display: block; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; color: var(--text); }
+  .links a:hover { background: var(--soft); } .links small { display: block; color: var(--muted); }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="/"><b>🍅</b> Tomato AI Platform</a>
+  <nav class="nav"><a class="active" href="/">Home</a><a href="/dashboard">Dashboard</a><a href="/admin">Admin</a><a href="/docs">API docs</a></nav>
+  <span class="spacer"></span><span class="chip gray" id="health">checking…</span>
+  <button class="iconbtn" onclick="toggleTheme()" title="Switch light or dark" aria-label="Switch between light and dark theme">🌓</button>
+</header>
+<main class="wrap">
+  <div class="hero">
+    <h1>One gateway for every LLM call at Tomato</h1>
+    <p>An OpenAI-compatible API that routes between providers, falls back when one fails, caches, protects personal data, enforces budgets, versions prompts, and records a trace of every request.</p>
+    <div class="row"><a class="btn primary" href="/dashboard">Open the dashboard</a><a class="btn" href="__AGENT__" target="_blank" rel="noopener">Try the refund agent</a><a class="btn" href="/docs">API docs</a></div>
+  </div>
+  <div class="features">
+    <div class="card"><div class="ico">🔀</div><div><b>Routing and fallback</b><span>Cheapest, fastest or best quality, with retries and a circuit breaker.</span></div></div>
+    <div class="card"><div class="ico">💸</div><div><b>Budgets and limits</b><span>Rupee and token budgets per team, requests per minute per key.</span></div></div>
+    <div class="card"><div class="ico">🧠</div><div><b>Semantic cache</b><span>Similar questions answered once, kept separate for each team.</span></div></div>
+    <div class="card"><div class="ico">🛡️</div><div><b>Guardrails</b><span>PII redaction, blocked topics and JSON schema repair.</span></div></div>
+    <div class="card"><div class="ico">🧪</div><div><b>Prompts and evals</b><span>Versioned prompts, eval runs and promotion without a deploy.</span></div></div>
+    <div class="card"><div class="ico">📈</div><div><b>Observability</b><span>Async traces, a live dashboard and an MCP server.</span></div></div>
+  </div>
+  <section>
+    <h2>Try it in 30 seconds</h2>
+    <p class="muted">Create a test team and call the gateway like any OpenAI endpoint.</p>
+    <pre id="code"></pre>
+    <p><button id="copy">Copy commands</button></p>
+  </section>
+  <section>
+    <h2>Explore</h2>
+    <div class="links">
+      <a href="/dashboard">📊 Dashboard<small>Needs a token. The read-only one is in the README.</small></a>
+      <a href="/admin">🛠️ Admin<small>Teams, keys, budgets and policies.</small></a>
+      <a href="__AGENT__" target="_blank" rel="noopener">🤖 Refund agent<small>Reference app that runs on this gateway.</small></a>
+      <a href="/docs">📘 API docs<small>Every endpoint, with a try-it button.</small></a>
+      <a href="https://github.com/MohitVermaAI/Tomato-AI-Platform" target="_blank" rel="noopener">💻 Source code<small>README, ARCHITECTURE and tests.</small></a>
+    </div>
+  </section>
+</main>
+<footer class="footer"><a href="/health">Health</a> · <a href="/docs">API docs</a> · <a href="https://github.com/MohitVermaAI/Tomato-AI-Platform" target="_blank" rel="noopener">GitHub</a></footer>
+<script>
+  const base = location.origin;
+  const commands = `# 1. create a test team and get its key
+curl -s -X POST ${base}/api/eval/team -H "Content-Type: application/json" -d '{"rpm": 30}'
+
+# 2. ask a question (use the api_key from step 1)
+curl -s ${base}/v1/chat/completions \\
+  -H "Authorization: Bearer <api_key>" -H "Content-Type: application/json" \\
+  -d '{"model": "auto", "messages": [{"role": "user", "content": "Say hello"}]}'
+
+# 3. make a provider fail for one request: the answer still comes back
+#    add  -H "X-Tomato-Chaos: fail-provider=groq"  to step 2`;
+  document.getElementById("code").textContent = commands;
+  document.getElementById("copy").onclick = () => navigator.clipboard.writeText(commands).then(() => toast("Commands copied"));
+  fetch("/health").then((r) => r.json()).then((h) => {
+    const chip = document.getElementById("health"); chip.className = "chip ok"; chip.textContent = "online · " + h.providers.join(", ");
+  }).catch(() => { document.getElementById("health").textContent = "waking up…"; });
+</script>
+</body>
+</html>

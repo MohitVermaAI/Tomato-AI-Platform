@@ -6,7 +6,7 @@ from ..core import config
 from ..core.errors import error
 from ..db import store
 from ..limits import usage
-from .admin import authorized
+from .admin import authorized, deny
 
 router = APIRouter(prefix="/api/admin")
 Topics = list[str]
@@ -31,14 +31,14 @@ class TeamChanges(BaseModel):
     blocked_topics: Topics | None = Field(default=None, max_length=20)
 
 
-def denied():
-    return error(401, "Invalid admin token", "authentication_error")
+def denied(request: Request):
+    return deny(request)
 
 
 @router.post("/teams", status_code=201)
 async def create_team(request: Request, data: TeamIn):
     if not authorized(request):
-        return denied()
+        return denied(request)
     fields = data.model_dump()
     fields["policy"] = fields["policy"] or config.DEFAULT_POLICY
     fields["blocked_topics"] = [t.strip()[:60] for t in fields["blocked_topics"] if t.strip()]
@@ -49,7 +49,7 @@ async def create_team(request: Request, data: TeamIn):
 @router.get("/teams")
 async def list_teams(request: Request):
     if not authorized(request):
-        return denied()
+        return denied(request)
     teams = await store.list_teams()
     for team in teams:
         tokens, cost = await usage.get(team["id"])
@@ -60,7 +60,7 @@ async def list_teams(request: Request):
 @router.patch("/teams/{team_id}")
 async def change_team(request: Request, team_id: int, data: TeamChanges):
     if not authorized(request):
-        return denied()
+        return denied(request)
     changes = data.model_dump(exclude_unset=True)
     if "blocked_topics" in changes:
         changes["blocked_topics"] = [t.strip()[:60] for t in (changes["blocked_topics"] or []) if t.strip()]
@@ -74,7 +74,7 @@ async def change_team(request: Request, team_id: int, data: TeamChanges):
 @router.post("/teams/{team_id}/keys", status_code=201)
 async def add_key(request: Request, team_id: int):
     if not authorized(request):
-        return denied()
+        return denied(request)
     key = await store.add_key(team_id)
     if key is None:
         return error(404, "Team not found", "not_found")
@@ -84,7 +84,7 @@ async def add_key(request: Request, team_id: int):
 @router.delete("/keys/{key_id}")
 async def revoke_key(request: Request, key_id: str):
     if not authorized(request):
-        return denied()
+        return denied(request)
     outcome = await store.revoke_key(key_id)
     if outcome != "ok":
         return error(404 if outcome == "not_found" else 400, f"Key {outcome.replace('_', ' ')}", "invalid_request_error")
