@@ -93,8 +93,10 @@ for name in providers:
     check(f"chaos fail-provider={name} still succeeds", status == 200 and served != name, f"served by {served}")
 
 limited = new_team(rpm=2)
-codes = [chat(limited, f"rate test {n} {uuid.uuid4().hex[:6]}")[0] for n in range(3)]
-check("rpm limit gives 429 on the third request", codes == [200, 200, 429], str(codes))
+replies = [chat(limited, f"rate test {n} {uuid.uuid4().hex[:6]}") for n in range(3)]
+codes = [reply[0] for reply in replies]
+problem = next((reply[2][:160] for reply in replies if reply[0] not in (200, 429)), "")
+check("rpm limit gives 429 on the third request", codes == [200, 200, 429], f"{codes} {problem}")
 
 poor = new_team(budget_inr=0.0001)
 chat(poor, f"budget test {uuid.uuid4().hex[:6]}")

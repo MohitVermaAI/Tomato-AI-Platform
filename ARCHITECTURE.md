@@ -56,7 +56,7 @@ Each team has a policy: `cheapest` (lowest listed price), `fastest` (lowest rece
 provider is tried first. Anything else, such as `auto`, follows the policy.
 
 For each provider the gateway makes up to 2 attempts, with a 0.2 s pause plus up to 0.1 s of random jitter between them, on 5xx, timeouts and network errors.
-429 and auth errors skip straight to the next provider. A failure of a whole provider counts once towards its breaker:
+429 and auth errors skip straight to the next provider. A 400 or 422 means the provider refused the request itself, which another provider may accept, so the next provider is tried too. If every provider refuses it, the caller receives the first refusal, and a refusal never counts against the breaker. A failure of a whole provider counts once towards its breaker:
 
 - closed: requests flow. 3 failures in a row open it.
 - open: the provider is skipped for 30 seconds.

@@ -544,3 +544,18 @@ def test_viewer_login_can_read_but_not_change(client):
     body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
     assert client.post("/mcp", json=body, headers={**MCP_HEADERS, **viewer}).status_code == 200
     assert client.get("/api/admin/teams", headers={"Authorization": "Bearer wrong"}).status_code == 401
+
+
+def test_a_provider_that_refuses_a_request_does_not_block_the_others(client, monkeypatch):
+    async def refuses(body):
+        return httpx.Response(400, json={"error": {"message": "bad parameter"}})
+
+    breakers.clear()
+    monkeypatch.setattr(app.state.providers[0], "send", refuses)
+    r = chat(client, new_team(client))
+    assert r.status_code == 200 and r.headers["x-tomato-provider"] == "mock-b"
+    assert breakers["mock-a"].allow() and breakers["mock-a"].failures == 0  # a refusal is not an outage
+    monkeypatch.setattr(app.state.providers[1], "send", refuses)
+    r = chat(client, new_team(client))
+    assert r.status_code == 400 and r.json()["error"]["message"] == "bad parameter"  # all refused: the caller sees why
+    breakers.clear()

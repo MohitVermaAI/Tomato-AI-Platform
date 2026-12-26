@@ -8,6 +8,7 @@ from .policy import record_latency
 
 FALLBACK_STATUS = {401, 403, 404, 408, 429}
 ATTEMPTS = 2
+REJECTED = {400, 422}  # the provider refused the request itself
 breakers: dict[str, CircuitBreaker] = {}
 
 
@@ -50,6 +51,7 @@ async def attempt(provider, body):
 
 async def route(providers, body: dict, failed: set[str]):
     reasons = {}
+    rejected = None  # the first answer that said "this request is not acceptable"
     for provider in providers:
         # Chaos only affects this request, so it does not touch the breaker
         if provider.name in failed:
@@ -60,17 +62,27 @@ async def route(providers, body: dict, failed: set[str]):
             reasons[provider.name] = "skipped (circuit breaker open)"
             continue
         try:
+            provider_failed = True
             for number in range(ATTEMPTS):
                 result, retryable, why = await attempt(provider, body)
                 if result:
-                    breaker.success()
+                    breaker.success()  # it answered, so it is healthy, even if it refused this request
+                    provider_failed = False
+                    if result[1].status_code in REJECTED:
+                        # Another provider may accept what this one refuses, so try the next one
+                        rejected = rejected or result
+                        reasons[provider.name] = f"status {result[1].status_code}"
+                        break
                     return result
                 reasons[provider.name] = why
                 if not retryable or number == ATTEMPTS - 1:
                     break
                 await asyncio.sleep(0.2 * 2 ** number + random.random() * 0.1)
-            breaker.failure()
+            if provider_failed:
+                breaker.failure()
         except BaseException:
             breaker.probing = False  # never leave the breaker stuck in half-open
             raise
+    if rejected:  # every provider refused it: the caller gets the first refusal
+        return rejected
     raise AllProvidersFailed(reasons)
