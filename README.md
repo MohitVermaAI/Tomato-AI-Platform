@@ -13,7 +13,7 @@ Both run on Render's free plan and sleep after 15 idle minutes, so the first req
 |---|---|
 | `gateway/` | The gateway (data plane) plus the admin API, dashboard, trace worker and eval runner, in one FastAPI service |
 | `refund-agent/` | Reference app. It calls LLMs only through the gateway, with tools on a mock orders database |
-| `scripts/` | `live_check.py` and `sdk_check.py` (end-to-end checks of a running gateway), `load_test.py`, `prompt_eval_demo.py`, `mcp_demo.py`, `smoke_test.py`, `guardrail_test.py` |
+| `scripts/` | `preflight.py` (checks before submitting), `live_check.py` and `sdk_check.py` (end-to-end checks of a running gateway), `load_test.py`, `prompt_eval_demo.py`, `mcp_demo.py`, `smoke_test.py`, `guardrail_test.py` |
 | `docs/architecture.md` | How it works, design decisions, limits, what breaks first |
 
 ## Requirements covered
@@ -28,7 +28,7 @@ Both run on Render's free plan and sleep after 15 idle minutes, so the first req
 | M6 Versioned prompts, eval runs, promotion without a deploy | Done | `gateway/app/db/registry.py`, `gateway/app/evals/` |
 | M7 Async traces, dashboard (p50, p95, errors, spend by team) | Done | `gateway/app/tracing/`, `/dashboard` |
 | M8 Refund agent through the gateway | Done | `refund-agent/` |
-| G1 Admin UI and control plane: named teams, limits, policies, key creation and revoking | Done | `/admin`, `gateway/app/api/control.py` |
+| G1 Admin UI and control plane: named teams, limits, policies, key creation and revoking | Done. The dashboard, admin page and agent page share one design with light and dark themes, loading skeletons and busy buttons | `/admin`, `gateway/app/api/control.py`, `gateway/app/dashboard/` |
 | G2 Load test | Done, numbers below | `scripts/load_test.py` |
 | G3 Shadow traffic | Not done | |
 | Bonus: MCP server over the platform | Done | `gateway/app/mcp_server.py` |
@@ -41,7 +41,7 @@ cd gateway
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 cp ../.env.example ../.env          # then fill in the keys and ADMIN_TOKEN
-.venv/bin/python -m pytest          # 41 tests, no API keys needed
+.venv/bin/python -m pytest          # 43 tests, no API keys needed (the refund agent has 8 more)
 .venv/bin/python -m uvicorn app.main:app --env-file ../.env
 ```
 
