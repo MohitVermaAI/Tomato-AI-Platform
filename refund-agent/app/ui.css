@@ -60,6 +60,23 @@ label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 3px
 dialog { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 16px; padding: 20px; max-width: 540px; width: 92%; box-shadow: 0 24px 60px rgb(0 0 0 / 30%); }
 dialog::backdrop { background: rgb(0 0 0 / 45%); backdrop-filter: blur(3px); }
 dialog code { display: block; padding: 11px; background: var(--bg); border: 1px dashed var(--line); border-radius: 9px; word-break: break-all; margin: 12px 0; }
-.chart { width: 100%; height: 110px; display: block; } .chart .ok { fill: var(--accent); } .chart .bad { fill: var(--bad); }
+.chart { width: 100%; height: 110px; display: block; } .chart .ok { fill: var(--ok); } .chart .bad { fill: var(--bad); }
 .empty { padding: 26px; text-align: center; color: var(--muted); }
 @media (max-width: 640px) { .topbar, .wrap { padding-left: 14px; padding-right: 14px; } .nav { margin-left: 0; } }
+
+.skeleton { position: relative; overflow: hidden; background: var(--line); border-radius: 8px; color: transparent !important; min-height: 1em; }
+.skeleton::after { content: ""; position: absolute; inset: 0; transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--card) 75%, transparent), transparent); animation: shimmer 1.3s infinite; }
+@keyframes shimmer { to { transform: translateX(100%); } }
+.busy { position: relative; color: transparent !important; pointer-events: none; }
+.busy::after { content: ""; position: absolute; inset: 0; margin: auto; width: 14px; height: 14px; border: 2px solid var(--text);
+  border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; }
+button.primary.busy::after { border-color: #fff; border-right-color: transparent; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.toasts { position: fixed; right: 18px; bottom: 18px; display: grid; gap: 8px; z-index: 50; }
+.toast { padding: 10px 14px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--ok);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 25%); max-width: 340px; animation: pop .2s ease-out; }
+.toast.bad { border-left-color: var(--bad); } @keyframes pop { from { transform: translateY(8px); opacity: 0; } }
+.footer { text-align: center; color: var(--muted); font-size: 12px; padding: 4px 0 28px; } .footer a { color: var(--muted); }
+.footer a:hover { color: var(--accent); } .axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; margin-top: 4px; }
+@media (prefers-reduced-motion: reduce) { * { animation-duration: .01ms !important; animation-iteration-count: 1 !important; } }

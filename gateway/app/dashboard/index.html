@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tomato AI Gateway · Dashboard</title>
 <meta name="claude:search" content="Dashboard for an LLM gateway: requests, latency, errors, cache hits, fallbacks and spend by team and provider.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🍅%3C/text%3E%3C/svg%3E">
 <script src="/ui/ui.js"></script>
 <link rel="stylesheet" href="/ui/ui.css">
 </head>
@@ -16,15 +17,17 @@
   <span class="live" id="status">connecting</span>
   <select id="hours"><option value="1">Last hour</option><option value="24" selected>Last 24 hours</option><option value="168">Last 7 days</option></select>
   <button id="logout">Change token</button>
-  <button class="iconbtn" onclick="toggleTheme()" title="Switch light or dark">🌓</button>
+  <button class="iconbtn" onclick="toggleTheme()" title="Switch light or dark" aria-label="Switch between light and dark theme">🌓</button>
 </header>
 <main class="wrap">
   <div class="cards" id="cards"></div>
-  <section><h2>Requests <span class="muted" id="chart-note"></span></h2><svg class="chart" id="chart" viewBox="0 0 480 100" preserveAspectRatio="none"></svg></section>
+  <section><h2>Requests <span class="muted" id="chart-note"></span></h2><div id="chartbox" class="skeleton" style="height:110px"><svg class="chart" id="chart" viewBox="0 0 480 100" preserveAspectRatio="none" style="visibility:hidden"></svg></div>
+  <div class="axis"><span id="chart-from"></span><span id="chart-to"></span></div></section>
   <section><h2>Spend by team</h2><table id="teams"></table></section>
   <section><h2>Providers</h2><table id="providers"></table></section>
   <section><h2>Recent requests</h2><table id="traces"></table></section>
 </main>
+<footer class="footer"><a href="/docs">API docs</a> · <a href="/health">Health</a> · <a href="https://github.com/MohitVermaAI/Tomato-AI-Platform" target="_blank" rel="noopener">GitHub</a></footer>
 <script>
   const $ = (id) => document.getElementById(id);
   const fmt = (v, unit = "") => (v === null || v === undefined ? "-" : v + unit);
@@ -55,38 +58,43 @@
     const m = document.createElement("div"); m.className = "meter"; const i = document.createElement("i");
     i.style.width = (max ? Math.max(3, (value / max) * 100) : 0) + "%"; m.appendChild(i); return m;
   }
-  function drawChart(rows) {
-    const svg = $("chart"); svg.replaceChildren();
-    if (!rows.length) { $("chart-note").textContent = ""; return; }
-    const t0 = Math.min(...rows.map((r) => r.ts)), span = Math.max(...rows.map((r) => r.ts)) - t0 || 1, N = 30;
-    const ok = Array(N).fill(0), bad = Array(N).fill(0);
-    rows.forEach((r) => { (r.status >= 400 ? bad : ok)[Math.min(N - 1, Math.floor(((r.ts - t0) / span) * N))]++; });
-    const top = Math.max(1, ...ok.map((v, i) => v + bad[i])), w = 480 / N;
-    ok.forEach((v, i) => [[v, 0, "ok"], [bad[i], v, "bad"]].forEach(([count, below, cls]) => {
-      if (!count) return;
-      const h = (count / top) * 92, r = document.createElementNS(NS, "rect");
-      r.setAttribute("x", i * w + 1); r.setAttribute("width", w - 2); r.setAttribute("height", h); r.setAttribute("rx", 2);
-      r.setAttribute("y", 98 - h - (below / top) * 92); r.setAttribute("class", cls); svg.appendChild(r);
-    }));
-    $("chart-note").textContent = "· latest " + rows.length + " requests, " + new Date(t0 * 1000).toLocaleTimeString() + " to " + new Date((t0 + span) * 1000).toLocaleTimeString();
+  function human(seconds) { return seconds < 3600 ? Math.round((seconds / 60) * 10) / 10 + " min" : Math.round((seconds / 3600) * 10) / 10 + " h"; }
+  function drawChart(series) {
+    const svg = $("chart"), slots = series.buckets, w = 480 / slots.length, top = Math.max(1, ...slots.map((x) => x.requests));
+    svg.replaceChildren();
+    slots.forEach((x, i) => {
+      const good = ((x.requests - x.errors) / top) * 92, bad = (x.errors / top) * 92;
+      [[good, 98 - good, "ok"], [bad, 98 - good - bad, "bad"]].forEach(([h, y, cls]) => {
+        if (!h) return;
+        const r = document.createElementNS(NS, "rect"), tip = document.createElementNS(NS, "title");
+        r.setAttribute("x", i * w + 1); r.setAttribute("width", w - 2); r.setAttribute("height", h); r.setAttribute("y", y); r.setAttribute("rx", 2); r.setAttribute("class", cls);
+        tip.textContent = new Date(x.start * 1000).toLocaleString() + " · " + x.requests + " requests, " + x.errors + " failed or rejected, ₹" + x.spend_inr;
+        r.appendChild(tip); svg.appendChild(r);
+      });
+    });
+    const long = series.hours > 24, label = (ts) => new Date(ts * 1000).toLocaleString([], long ? { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
+    $("chart-from").textContent = label(slots[0].start); $("chart-to").textContent = "now";
+    $("chart-note").textContent = "· each bar is " + human(series.bucket_seconds) + " · green = ok, red = failed or rejected";
+    svg.style.visibility = "visible"; $("chartbox").classList.remove("skeleton");
   }
 
   async function refresh() {
     try {
-      const [s, t] = await Promise.all([api("/api/admin/summary?hours=" + $("hours").value), api("/api/admin/traces?limit=200")]);
+      const hours = $("hours").value;
+      const [s, t, series] = await Promise.all([api("/api/admin/summary?hours=" + hours), api("/api/admin/traces?limit=20"), api("/api/admin/timeseries?hours=" + hours)]);
       const cards = [
         ["📨", "Requests", s.requests], ["⚡", "p50 latency", fmt(s.p50_ms, " ms")], ["🐢", "p95 latency", fmt(s.p95_ms, " ms")],
-        ["🪶", "Gateway overhead p95", fmt(s.overhead_p95_ms, " ms")], ["🚨", "Errors (5xx)", pct(s.error_rate)],
+        ["🪶", "Overhead p95", fmt(s.overhead_p95_ms, " ms"), "Gateway overhead p95, without embedding and topic-check calls"], ["🚨", "Errors (5xx)", pct(s.error_rate)],
         ["🛑", "Rejected (4xx)", pct(s.rejected_rate)], ["🧠", "Cache hits", pct(s.cache_hit_rate)],
         ["🔀", "Fallbacks", pct(s.fallback_rate)], ["💸", "Spend", "₹" + s.spend_inr.toFixed(4)], ["🔤", "Tokens", s.tokens],
       ];
-      $("cards").replaceChildren(...cards.map(([icon, label, value]) => {
-        const d = document.createElement("div"); d.className = "card";
+      $("cards").replaceChildren(...cards.map(([icon, label, value, tip]) => {
+        const d = document.createElement("div"); d.className = "card"; if (tip) d.title = tip;
         const i = document.createElement("div"); i.className = "ico"; i.textContent = icon;
         const box = document.createElement("div"), b = document.createElement("b"), sp = document.createElement("span");
         b.textContent = value; sp.textContent = label; box.append(b, sp); d.append(i, box); return d;
       }));
-      drawChart(t.traces);
+      drawChart(series);
       const top = Math.max(0, ...s.by_team.map((x) => x.spend_inr));
       table($("teams"), ["Team", "Requests", "Spend (₹)", "", "Tokens", "p95 ms", "5xx"],
         s.by_team.map((x) => [x.name || "Team " + x.team_id, x.requests, x.spend_inr.toFixed(4), bar(x.spend_inr, top), x.tokens, fmt(x.p95_ms), errorChip(x.error_rate)]));
@@ -101,8 +109,10 @@
       $("status").textContent = "live · " + new Date().toLocaleTimeString();
     } catch (e) { $("status").textContent = e.message; }
   }
-  $("hours").addEventListener("change", refresh);
-  $("logout").addEventListener("click", () => { sessionStorage.removeItem("admin_token"); refresh(); });
+  $("hours").addEventListener("change", () => { $("status").textContent = "loading…"; refresh(); });
+  $("logout").addEventListener("click", (e) => busy(e.currentTarget, async () => { sessionStorage.removeItem("admin_token"); await refresh(); }));
+  skeletonCards($("cards"), 10);
+  ["teams", "providers", "traces"].forEach((id, n) => skeletonTable($(id), [7, 5, 9][n], 4));
   refresh(); setInterval(refresh, 10000);
 </script>
 </body>

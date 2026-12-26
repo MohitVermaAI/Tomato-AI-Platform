@@ -79,6 +79,22 @@ async def summary_between(since: float, until: float | None, label: dict) -> dic
     }
 
 
+async def timeseries(hours: float, buckets: int = 24) -> dict:
+    """Requests, errors and spend per time slot over the last `hours`, for the dashboard chart."""
+    now = time.time()
+    since = now - hours * 3600
+    width = (now - since) / buckets
+    async with Session() as session:
+        rows = (await session.execute(select(Trace.ts, Trace.status, Trace.cost_inr).where(Trace.ts >= since).limit(100000))).all()
+    slots = [{"start": since + i * width, "requests": 0, "errors": 0, "spend_inr": 0.0} for i in range(buckets)]
+    for ts, status, cost in rows:
+        slot = slots[min(buckets - 1, int((ts - since) / width))]
+        slot["requests"] += 1
+        slot["errors"] += status >= 400
+        slot["spend_inr"] += cost
+    return {"hours": hours, "bucket_seconds": width, "buckets": [{**s, "spend_inr": round(s["spend_inr"], 5)} for s in slots]}
+
+
 async def errors_between(since: float, until: float, limit: int) -> list:
     query = select(Trace).where(Trace.ts >= since, Trace.ts < until, Trace.status >= 400).order_by(Trace.ts.desc()).limit(limit)
     async with Session() as session:

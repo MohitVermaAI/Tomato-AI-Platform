@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tomato Refund Agent</title>
 <meta name="claude:search" content="Chat style demo of an AI refund agent for a food delivery company. It looks up orders, checks refund rules and issues refunds with tools.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🍅%3C/text%3E%3C/svg%3E">
 <script src="/ui/ui.js"></script>
 <link rel="stylesheet" href="/ui/ui.css">
 <style>
@@ -32,7 +33,7 @@
   <nav class="nav"><a class="active" href="/">Agent</a><a href="__GATEWAY__/dashboard" target="_blank" rel="noopener">Gateway dashboard</a></nav>
   <span class="spacer"></span>
   <span class="chip gray" title="Orders live in memory and reset when the service restarts">demo data</span>
-  <button class="iconbtn" onclick="toggleTheme()" title="Switch light or dark">🌓</button>
+  <button class="iconbtn" onclick="toggleTheme()" title="Switch light or dark" aria-label="Switch between light and dark theme">🌓</button>
 </header>
 <main class="wrap two">
   <div>
@@ -50,6 +51,7 @@
   </div>
   <section><h2>Orders in the demo database</h2><div class="orders" id="orders"></div></section>
 </main>
+<footer class="footer"><a href="__GATEWAY__/docs" target="_blank" rel="noopener">Gateway API docs</a> · <a href="https://github.com/MohitVermaAI/Tomato-AI-Platform" target="_blank" rel="noopener">GitHub</a></footer>
 <script>
   const $ = (id) => document.getElementById(id);
   const EXAMPLES = ["My pizza from order TOM-1001 arrived damaged. I want a refund.", "I changed my mind about TOM-1003, refund please",
@@ -99,18 +101,18 @@
     const text = $("m").value.trim(); if (!text) return;
     const thread = $("thread"); if (thread.querySelector(".empty")) thread.replaceChildren();
     thread.append(el("div", "bubble me", text)); const wait = el("div", "bubble bot dots", "The agent is working"); thread.append(wait);
-    $("go").disabled = true;
     try {
       const res = await fetch("/resolve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: text }) });
       wait.replaceWith(botBubble(await res.json()));
     } catch (e) { wait.replaceWith(botBubble({ error: "Could not reach the agent: " + e.message })); }
-    $("go").disabled = false; $("m").value = ""; loadOrders();
+    $("m").value = ""; loadOrders();
     thread.lastElementChild.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
   EXAMPLES.forEach((t) => { const c = el("button", "chip example", t.length > 38 ? t.slice(0, 36) + "…" : t); c.title = t; c.onclick = () => { $("m").value = t; }; $("examples").appendChild(c); });
-  $("go").onclick = send;
-  $("m").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send(); });
-  $("reset").onclick = async () => { await fetch("/reset", { method: "POST" }); $("thread").replaceChildren(el("div", "empty", "Demo orders were reset.")); loadOrders(); };
+  $("go").onclick = (e) => busy(e.currentTarget, send);
+  $("m").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) busy($("go"), send); });
+  $("reset").onclick = (e) => busy(e.currentTarget, async () => { await fetch("/reset", { method: "POST" }); $("thread").replaceChildren(el("div", "empty", "Demo orders were reset.")); await loadOrders(); toast("Demo orders were reset"); });
+  for (let i = 0; i < 8; i++) { const s = el("div", "skeleton"); s.style.height = "58px"; s.style.borderRadius = "12px"; $("orders").appendChild(s); }
   loadOrders();
 </script>
 </body>

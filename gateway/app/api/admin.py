@@ -48,6 +48,13 @@ async def summary(request: Request, hours: float = 24):
     return await metrics.summary(min(max(hours, 0.1), 720))
 
 
+@router.get("/api/admin/timeseries")
+async def timeseries(request: Request, hours: float = 24):
+    if not authorized(request):
+        return error(401, "Invalid admin token", "authentication_error")
+    return await metrics.timeseries(min(max(hours, 0.1), 720))
+
+
 @router.get("/api/admin/traces")
 async def traces(request: Request, limit: int = 50):
     if not authorized(request):

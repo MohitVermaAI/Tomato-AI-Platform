@@ -513,3 +513,14 @@ def test_ui_assets_are_served(client):
     assert client.get("/ui/secrets.txt").status_code == 404
     for page in ("/dashboard", "/admin"):
         assert "/ui/ui.css" in client.get(page).text
+
+
+def test_timeseries_adds_up_and_needs_the_token(client):
+    import time
+    auth = new_team(client)
+    chat(client, auth)
+    chat(client, auth, "fail-provider=mock-a")
+    time.sleep(1.5)
+    data = client.get("/api/admin/timeseries?hours=1", headers=ADMIN).json()
+    assert len(data["buckets"]) == 24 and sum(b["requests"] for b in data["buckets"]) >= 2
+    assert client.get("/api/admin/timeseries").status_code == 401
